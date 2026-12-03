@@ -38,15 +38,16 @@ std::string AGI_API::sanitize_output(const std::string& raw) {
     
     // Remove system markers
     size_t pos = 0;
-    while ((pos = cleaned.find("[NEXUS]:", pos)) != std::string::npos) {
+    while ((pos = cleaned.find("[I.R.I.S]:", pos)) != std::string::npos) {
         cleaned.erase(pos, 8);
     }
-    while ((pos = cleaned.find("[NEXUS]", pos)) != std::string::npos) {
+    while ((pos = cleaned.find("[I.R.I.S]", pos)) != std::string::npos) {
         cleaned.erase(pos, 7);
     }
     
     // Remove sentiment markers
-    const std::string markers[] = {"[positive]", "[negative]", "[neutral]"};
+    const std::string markers[] = {"[positive]", "[negative]", "[neutral]",
+                                   "[I.R.I.S]", "[I.R.I.S]:"};
     for (const auto& marker : markers) {
         pos = 0;
         while ((pos = cleaned.find(marker, pos)) != std::string::npos) {
@@ -158,7 +159,7 @@ HttpResponse AGI_API::handle_ui(const HttpRequest&) {
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Nexus</title>
+<title>I.R.I.S</title>
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
 body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#fff;color:#000;height:100vh;display:flex;flex-direction:column}
@@ -198,24 +199,24 @@ footer{padding:8px;text-align:center;font-size:12px;color:#999;border-top:1px so
 </head>
 <body>
 <header>
-<div class="left"><div class="logo">N</div><h1>Nexus</h1></div>
+<div class="left"><div class="logo">I</div><h1>I.R.I.S</h1></div>
 <button class="btn" onclick="clearChat()">Clear</button>
 </header>
-<div class="messages" id="msg"><div class="empty"><div class="empty-icon">N</div><div class="empty-text">Nexus</div></div></div>
+<div class="messages" id="msg"><div class="empty"><div class="empty-icon">I</div><div class="empty-text">I.R.I.S</div></div></div>
 <div class="input-area">
-<div class="typing" id="typ"><span>Processing</span><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>
-<div class="wrapper"><textarea id="inp" placeholder="Message Nexus..." rows="1"></textarea><button class="send" id="btn">Send</button></div>
+<div class="typing" id="typ"><span>Thinking</span><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>
+<div class="wrapper"><textarea id="inp" placeholder="Message I.R.I.S..." rows="1"></textarea><button class="send" id="btn">Send</button></div>
 </div>
-<footer>WolfTech Innovations</footer>
+<footer>I.R.I.S &middot; Intelligent Reasoning Integration System &middot; Kiba Labs, LLC</footer>
 <script type="module">
 let h=[],s,f=1;
 const i=document.getElementById('inp'),b=document.getElementById('btn'),g=document.getElementById('msg'),t=document.getElementById('typ');
 i.addEventListener('input',function(){this.style.height='auto';this.style.height=Math.min(this.scrollHeight,120)+'px'});
 async function send(){if(s)return;const v=i.value.trim();if(!v)return;s=1;if(f){g.innerHTML='';f=0}add('user',v);h.push({role:'user',text:v,time:Date.now()});i.value='';i.style.height='auto';t.classList.add('active');b.disabled=true;try{const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:v})});const d=await r.json();t.classList.remove('active');if(d.status==='ok'){add('ai',d.response);h.push({role:'ai',text:d.response,time:Date.now()});save()}else{add('ai','Error: '+d.message)}}catch(e){t.classList.remove('active');add('ai','Connection error')}s=0;b.disabled=false;i.focus()}
-function add(r,x){const d=document.createElement('div');d.className='message '+r;const a=document.createElement('div');a.className='avatar';a.textContent=r==='user'?'U':'N';const c=document.createElement('div');c.className='text';c.textContent=x;d.appendChild(a);d.appendChild(c);g.appendChild(d);g.scrollTop=g.scrollHeight}
-function save(){try{localStorage.setItem('nexus_history',JSON.stringify(h))}catch(e){}}
-function load(){try{const d=localStorage.getItem('nexus_history');if(d){h=JSON.parse(d);if(h.length>0){f=0;g.innerHTML='';h.forEach(m=>add(m.role,m.text))}}}catch(e){}}
-window.clearChat=function(){if(confirm('Clear all messages?')){h=[];f=1;localStorage.removeItem('nexus_history');g.innerHTML='<div class="empty"><div class="empty-icon">N</div><div class="empty-text">Nexus</div></div>'}};
+function add(r,x){const d=document.createElement('div');d.className='message '+r;const a=document.createElement('div');a.className='avatar';a.textContent=r==='user'?'U':'I';const c=document.createElement('div');c.className='text';c.textContent=x;d.appendChild(a);d.appendChild(c);g.appendChild(d);g.scrollTop=g.scrollHeight}
+function save(){try{localStorage.setItem('iris_history',JSON.stringify(h))}catch(e){}}
+function load(){try{const d=localStorage.getItem('iris_history');if(d){h=JSON.parse(d);if(h.length>0){f=0;g.innerHTML='';h.forEach(m=>add(m.role,m.text))}}}catch(e){}}
+window.clearChat=function(){if(confirm('Clear all messages?')){h=[];f=1;localStorage.removeItem('iris_history');g.innerHTML='<div class="empty"><div class="empty-icon">I</div><div class="empty-text">I.R.I.S</div></div>'}};
 b.addEventListener('click',send);
 i.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send()}});
 load();i.focus();

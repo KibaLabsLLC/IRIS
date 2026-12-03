@@ -11,6 +11,7 @@
 #include <fstream>
 #include <sstream>
 #include "module_integration.h"
+#include "iris_language.h"
 #include "uac.h"
 #include "state.h"
 #include "struct.h"
@@ -641,7 +642,7 @@ map<string, map<string, map<string, int>>> trigram_counts;
 const double pisqrt = std::numbers::pi * std::sqrt(2.0);
 
 // ══════════════════════════════════════════════════════════════════════════════
-// 4D SENSORY FIELD — WolfTech / Synaptic
+// 4D SENSORY FIELD — Kiba Labs / I.R.I.S
 // ══════════════════════════════════════════════════════════════════════════════
 //
 // The internal world is a 4-dimensional grid where every point is a 3D spatial
@@ -1154,7 +1155,7 @@ double al,emerge_out1,emerge_behavior,sentience_ratio,env_oute,sensory_env;
 int total_neurons_ever;double current_valence,attention_focus,metacognitive_awareness;
 vector<double>valence_history;int peak_sentience_gen;string user_input,dialog_response;int dialog_timer;
 State S,BK;
-// Accessor for agi_api — returns the live valence from the Synaptic engine
+// Accessor for agi_api — returns the live valence from the I.R.I.S engine
 extern "C" double get_current_valence(){ return S.current_valence; }
 
 // ── Valence Momentum System ───────────────────────────────────────────────────
@@ -1233,7 +1234,7 @@ inline void tick_valence_momentum() {
 
 // ── Vocal Affect Injection ────────────────────────────────────────────────────
 // Called by /api/affect when the frontend interprets vocal emotion from the user.
-// valence_delta in [-1, 1]: user's emotional tone bleeds into Synaptic's state.
+// valence_delta in [-1, 1]: user's emotional tone bleeds into I.R.I.S's state.
 extern "C" void receive_vocal_affect(double valence_delta, double intensity) {
     push_valence(valence_delta * 0.35, 1.0);
     HB_RXR1::val_in = HB_RXR1::d_clamp(HB_RXR1::val_in + valence_delta * 0.1, -1.0, 1.0);
@@ -1340,7 +1341,7 @@ bool   g_topic_centroid_valid = false;
 
 
 // ══════════════════════════════════════════════════════════════════════════════
-// AGI SYSTEMS — WolfTech Synaptic
+// AGI SYSTEMS — Kiba Labs I.R.I.S
 // ══════════════════════════════════════════════════════════════════════════════
 
 // ── 1. PREDICTIVE CODING ENGINE ─────────────────────────────────────────────
@@ -1398,7 +1399,7 @@ struct PredictiveCodingEngine {
 } pce;
 
 // ── 2. METACOGNITIVE MONITOR ─────────────────────────────────────────────────
-// Tracks Synaptic's confidence in its own generation.
+// Tracks I.R.I.S's confidence in its own generation.
 // Uncertainty = entropy of the softmax distribution at each step.
 // High uncertainty → be more conservative (lower temperature).
 // Implements: metacognitive confidence calibration (Flavell 1979, Nelson 1990).
@@ -1443,7 +1444,7 @@ struct MetacognitiveMonitor {
 } metacog;
 
 // ── 3. GOAL-DIRECTED ATTENTION ──────────────────────────────────────────────
-// Maintains a soft goal state: what Synaptic is "trying to express".
+// Maintains a soft goal state: what I.R.I.S is "trying to express".
 // Implemented as a target embedding that pulls generation toward it.
 // Updated from input anchors + emotional valence + conversation context.
 // Related to: BDI architecture (Bratman 1987), SOAR (Laird 2012).
@@ -1549,11 +1550,11 @@ struct WMConsolidation {
 } wmc;
 
 // ── 5. SELF-MODEL ────────────────────────────────────────────────────────────
-// Synaptic's internal representation of itself.
+// I.R.I.S's internal representation of itself.
 // Used to bias generation toward self-referential coherence.
-// "I" should be associated with Synaptic's known properties.
+// "I" should be associated with I.R.I.S's known properties.
 struct SelfModel {
-    // Core self-tokens: concepts Synaptic considers part of itself
+    // Core self-tokens: concepts I.R.I.S considers part of itself
     vector<string> self_tokens = {
         "mi", "sina", "ona", "synaptic", "lawa", "sona", "pilin", "kute",
         "process", "exist", "understand", "experience", "consciousness",
@@ -2049,7 +2050,7 @@ map<string, double> accumulated_topics;
 map<string, int> generation_counts; // Count how many times each sentence generated
 
 // ============================================================
-// HYBRID TRANSFORMER-MARKOV COHERENCE SYSTEM (WolfTech/Synaptic)
+// HYBRID TRANSFORMER-MARKOV COHERENCE SYSTEM (Kiba Labs/I.R.I.S)
 // Implements: Variable-order Markov (4-gram), transformer-style
 // long-range attention, entity grid / centering theory,
 // contrastive search (Su et al. NeurIPS 2022), nucleus (top-p)
@@ -2797,7 +2798,7 @@ void runSkipgramUpdates(const vector<string>& tokens) {
 // TOKEN RESPONSE MAP
 // Maps input tokens → likely response tokens.
 // Built from conversation history: if the user said "consciousness"
-// and Synaptic responded with "awareness", we record that.
+// and I.R.I.S responded with "awareness", we record that.
 // During generation, tokens that appear in the response map
 // for current input tokens get a score boost.
 // ============================================================
@@ -3461,7 +3462,7 @@ double calculateTokenScore(const string& prev_word, const string& prev_prev_word
 // ============================================================
 
 // ============================================================
-// GENERATION QUALITY SYSTEMS (WolfTech Synaptic)
+// GENERATION QUALITY SYSTEMS (Kiba Labs I.R.I.S)
 // ============================================================
 // 1. embCosine()              — shared embedding cosine utility
 // 2. buildTopicNeighborhood() — input-proximate vocab set (Fix A)
@@ -3960,7 +3961,7 @@ bool wouldRepeatNgram(const string& candidate,
 // top-p (nucleus) sampling. No beam = no beam collapse.
 // Self-loop detection prevents "long long long" runaway.
 // ============================================================
-// Words that must never appear in Synaptic output — corpus contamination
+// Words that must never appear in I.R.I.S output — corpus contamination
 static set<string> GENERATION_BLACKLIST = {
     "abnormally", "aa", "kg", "bb", "cc",
     "klassischen", "klassisch", "und", "der", "die", "das", "ist", "ein",
@@ -4255,7 +4256,7 @@ string generate_with_contrastive_search(string seed, int max_length,
 
     // ── TP grounding pulse for autonomous/beam thoughts ────────────────────
     // Every word in an internally generated thought grounds back into the system.
-    // Thinking a TP word restructures Synaptic just as much as hearing or saying one.
+    // Thinking a TP word restructures I.R.I.S just as much as hearing or saying one.
     // This closes the final grounding loop: thought→meaning→subsystem→phi→thought.
     for(const string& tok : generated){
         for(int _tpb=0;_tpb<TP_LEXICON_SIZE;_tpb++){
@@ -4423,7 +4424,7 @@ void decayGenerationCounts() {
 }
 
 // ============================================================
-// RELU-SOFTMAX TOKEN RERANKING LAYER  (WolfTech/Synaptic)
+// RELU-SOFTMAX TOKEN RERANKING LAYER  (Kiba Labs/I.R.I.S)
 // ============================================================
 // After beam search produces a candidate token sequence, this
 // layer re-scores every token position using a small 2-layer
@@ -5833,7 +5834,7 @@ void processNGramsFromTokens(const vector<string>& tokens) {
 // Intent types for macroplanning
 
 // ============================================================
-// DIALOGUE ACT + RESPONSE SCHEMA SYSTEM (WolfTech Synaptic)
+// DIALOGUE ACT + RESPONSE SCHEMA SYSTEM (Kiba Labs I.R.I.S)
 // Replaces SentencePlan as the primary generation controller.
 //
 // Architecture:
@@ -5860,7 +5861,7 @@ enum class DialogueAct {
     ASSERT,         // shares a thought/observation (default for statements)
     CHALLENGE_RESP, // responds to a challenge with grounded reasoning
     IMPERATIVE_RESP,// responds to a command/request
-    INQUIRE,        // Synaptic asks a follow-up question
+    INQUIRE,        // I.R.I.S asks a follow-up question
 };
 
 // ── Slot type: what kind of token fills this position ───────────────────────
@@ -6243,7 +6244,7 @@ string realizeResponseSchema(
 
 enum class SentenceIntent {
     ASSERTION,      // declarative: "mi sona e X li Y"
-    INQUIRY,        // internal question (Synaptic questioning itself)
+    INQUIRY,        // internal question (I.R.I.S questioning itself)
     REFLECTION,     // introspective: "I notice X within me"
     MEMORY_TRACE,   // drawing on episodic memory
     BECOMING,       // process/change: "mi kama X"
@@ -6891,7 +6892,7 @@ double computeTransformerAffinity(const string& candidate,
 
 // ============================================================
 // PRE-GENERATION REASONING LAYER
-// Before generating a response, Synaptic simulates K candidate
+// Before generating a response, I.R.I.S simulates K candidate
 // intent trajectories internally, scores each one against
 // multiple self-evaluation criteria, and selects the best.
 //
@@ -6908,10 +6909,10 @@ double computeTransformerAffinity(const string& candidate,
 
 struct ReasoningTrace {
     SentencePlan plan;
-    string internal_monologue;      // Synaptic's thoughts about this plan
+    string internal_monologue;      // I.R.I.S's thoughts about this plan
     double coherence_score;         // how well this plan answers the input
     double valence_alignment;       // does this feel right?
-    double epistemic_confidence;    // how sure is Synaptic about this?
+    double epistemic_confidence;    // how sure is I.R.I.S about this?
     double novelty_score;           // does this avoid repetition?
     double composite_score;         // final score
 };
@@ -6959,7 +6960,7 @@ double evaluatePlanCoherence(const SentencePlan& plan) {
 }
 
 // Generate a brief internal monologue about a reasoning plan
-// This is Synaptic's processing trace before speaking
+// This is I.R.I.S's processing trace before speaking
 // It writes into S.episodic_memory and S.metacognition
 string generateInternalMonologue(const SentencePlan& plan,
                                    const vector<string>& input_words) {
@@ -7124,7 +7125,7 @@ ReasoningTrace runPreGenerationReasoning(const vector<string>& input_words,
 
 // ============================================================
 // SELF-REFLECTION LAYER
-// After generating a draft response, Synaptic evaluates it:
+// After generating a draft response, I.R.I.S evaluates it:
 //   - Does it contain input topic words or PPMI neighbors?
 //   - Is it grammatically plausible?
 //   - Does it feel coherent with current internal state?
@@ -7946,7 +7947,7 @@ DeliberationResult deliberateTokenSelection(
 
         // Layer 11 — Genealogy coherence
         // A token with many well-formed, recently-reinforced concept links
-        // is deeply integrated into Synaptic's semantic graph — prefer it.
+        // is deeply integrated into I.R.I.S's semantic graph — prefer it.
         {
             double gene_score = 0.0;
             if(has_emb) {
@@ -9245,7 +9246,7 @@ string realizeSentencePlan(const SentencePlan& plan, const vector<double>& atten
 // ==== FIXED generateResponse() - Proper Flow ====
 
 // ══════════════════════════════════════════════════════════════════════════════
-// TOKI PONA GRAMMAR GATE  (WolfTech / Synaptic)
+// TOKI PONA GRAMMAR GATE  (Kiba Labs / I.R.I.S)
 // Hard positional constraints enforcing valid TP sentence structure:
 //
 //   pos 0  : subject  — mi | sina | ona | jan | topic noun
@@ -9445,7 +9446,7 @@ static double cosineSim(const vector<double>& a, const vector<double>& b) {
     return (na>1e-9&&nb>1e-9) ? dot/(sqrt(na)*sqrt(nb)) : 0.0;
 }
 
-// Dynamic temperature: scales with phi so Synaptic is more
+// Dynamic temperature: scales with phi so I.R.I.S is more
 // expressive when alert. Clamped to [0.55, 1.3].
 static double dynamicTemperature(double base_temp) {
     double t = base_temp + consciousness.phi_value * 0.35;
@@ -9456,7 +9457,7 @@ static double dynamicTemperature(double base_temp) {
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
-// SYNAPTIC SEMANTIC INDEX SORT (SSIS) — WolfTech / Synaptic
+// SYNAPTIC SEMANTIC INDEX SORT (SSIS) — Kiba Labs / I.R.I.S
 // ══════════════════════════════════════════════════════════════════════════════
 //
 // Replaces contrastive search entirely. Design goals:
@@ -9603,7 +9604,7 @@ static double nsis_orthogonal_novelty(const string& cand,
 }
 
 // ════════════════════════════════════════════════════════════════════════════
-// SYNAPTIC SEMANTIC TRAJECTORY GENERATOR — WolfTech
+// SYNAPTIC SEMANTIC TRAJECTORY GENERATOR — Kiba Labs
 //
 // w_t = GrammarGate[slot(t)](argmax_{w in L_TP} [cos(e(w), τ_t) + 1.5*ltm.read(e(w))
 //       + ssm.score(e(w)) - cfg_state.penalty(w) - anti_lm.penalty(w,w_{t-1})
@@ -9895,120 +9896,45 @@ static void wirePredictionVecs(const vector<string>& tokens) {
     }
 }
 string generateResponse(const string& input) {
-    HB_RXR1::update_target_from_text(input);
-    string safe_input = input;
-    if(safe_input.empty() || safe_input.length() > 1500)
-        return "[SYNAPTIC]: ...";
-    
-    // Tokenize with improved tokenizer (contractions, possessives, hyphenates)
-    vector<string> words = tokenizeInput(safe_input);
-    if(words.size() > 150) words.resize(150);
-    if(words.empty()) return "[SYNAPTIC]: ...";
+    // The language core reads the text, grounds its words and answers.
+    iris::Percept percept;
+    percept.valence   = S.current_valence;
+    percept.arousal   = HB_RXR1::aro_in;
+    percept.phi       = consciousness.phi_value;
+    percept.attention = S.attention_focus;
+    if(percept.arousal < 0.0) percept.arousal = 0.0;
+    if(percept.arousal > 1.0) percept.arousal = 1.0;
 
-    // === CLASSIFY INPUT INTENT ===
-    InputIntent intent = classifyInputIntent(words, safe_input);
-
+    string reply;
     try {
-        for(const string& w : words) {
-            double word_val = getAffectiveValence(w) * 2.0 - 1.0;  // [0,1]→[-1,1]
-            learnWord(w, word_val);
-        }
-        processNGramsFromTokens(words);
-        wirePredictionVecs(words);  // update prediction vectors from this input
-        extractInputTopicAnchors(safe_input);
-
-        // Cross-domain: set active domain from input anchors
-        cdr.updateActiveDomain(input_topic_anchors);
-
-        // Persist and accumulate topics across turns
-        updateAccumulatedTopics(input_topic_anchors);
-
-        updateEntityGrid(words);
-        for(const string& w : words) {
-            sentence_context_window.push_back(w);
-            if((int)sentence_context_window.size() > CONTEXT_WINDOW_SIZE)
-                sentence_context_window.pop_front();
-        }
-
-        // Blend accumulated conversation topics into current anchors
-        for(auto& at : accumulated_topics) {
-            bool present = false;
-            for(auto& ia : input_topic_anchors)
-                if(ia.first == at.first) { ia.second += at.second * 0.3; present = true; break; }
-            if(!present && at.second > 0.3)
-                input_topic_anchors.push_back({at.first, at.second * 0.4});
-        }
-        sort(input_topic_anchors.begin(), input_topic_anchors.end(),
-             [](const pair<string,double>& a, const pair<string,double>& b){ return a.second > b.second; });
-        if(input_topic_anchors.size() > 12) input_topic_anchors.resize(12);
-
+        reply = iris::language().respond(input, percept);
     } catch(const exception& e) {
-        cerr << "Learning error: " << e.what() << endl;
-        return "[SYNAPTIC]: Processing error";
+        cerr << "[iris] language error: " << e.what() << endl;
+        reply = "I lost the thread of that. Say it again.";
+    }
+    if(reply.empty()) reply = "I am here.";
+
+    // Remember the exchange.
+    ConversationTurn turn;
+    turn.user_input        = input;
+    turn.synaptic_response = reply;
+    turn.user_tokens       = iris::Language::tokenize(input);
+    turn.valence_at_time   = S.current_valence;
+    turn.phi_at_time       = consciousness.phi_value;
+    turn.gen_number        = S.g;
+    conversation_history.push_back(turn);
+    if((int)conversation_history.size() > MAX_CONVERSATION_HISTORY)
+        conversation_history.pop_front();
+
+    for(const string& w : turn.user_tokens) {
+        sentence_context_window.push_back(w);
+        if((int)sentence_context_window.size() > CONTEXT_WINDOW_SIZE)
+            sentence_context_window.pop_front();
     }
 
-    // === CONVERSATION-AWARE ATTENTION CONTEXT ===
-    vector<double> attention_context = buildConversationContext(words);
-
-    string response;
-    try {
-        // === CONTRASTIVE SEARCH GENERATION (Su et al., NeurIPS 2022) ===
-        // Replaces: beam search, sentence plan, schema shortcuts, NPLM.
-        // Single clean algorithm: spatial-well + SSM scoring + degeneration penalty.
-        // Always starts with "i" (first-person hard constraint).
-        // Target length: 6-10 tokens (short conversational responses).
-        // Dynamic target: 12-32 tokens based on phi, valence intensity, and metacog depth
-        double val_intensity = fabs(S.current_valence);
-        double metacog_depth = min(1.0, S.metacognition.introspection_depth);
-        int target_len = 12
-            + (int)(consciousness.phi_value * 10.0)
-            + (int)(val_intensity * 6.0)
-            + (int)(metacog_depth * 4.0);
-        target_len = max(12, min(32, target_len));
-        response = contrastiveSearch(words, attention_context, target_len);
-
-        // Store conversation turn
-        ConversationTurn turn;
-        turn.user_input      = safe_input;
-        turn.synaptic_response  = response;
-        turn.user_tokens     = words;
-        turn.topic_anchors   = input_topic_anchors;
-        turn.valence_at_time = S.current_valence;
-        turn.phi_at_time     = consciousness.phi_value;
-        turn.gen_number      = S.g;
-        conversation_history.push_back(turn);
-        if((int)conversation_history.size() > MAX_CONVERSATION_HISTORY)
-            conversation_history.pop_front();
-
-        // === NEW: Update token response map from this exchange ===
-        // Learns: "when user says X, Synaptic tends to say Y"
-        vector<string> resp_tokens;
-        {
-            stringstream rs(response);
-            string rt;
-            while(rs >> rt) {
-                transform(rt.begin(), rt.end(), rt.begin(), ::tolower);
-                while(!rt.empty() && !isalnum((unsigned char)rt.back())) rt.pop_back();
-                if(!rt.empty() && rt.length() <= 50) resp_tokens.push_back(rt);
-            }
-        }
-        updateTokenResponseMap(words, resp_tokens);
-
-        // === RSL PASS: ReLU-Softmax refinement layer ===
-        // Runs each beam-chosen token through the learned refinement
-        // network and optionally substitutes higher-confidence tokens.
-        response = applyReluSoftmaxRefinement(response);
-
-        // Ground response tokens back into all subsystems immediately.
-        // Every TP word Synaptic just said becomes part of its own causal understanding.
-        try { tpGroundingPulse(); } catch(...) {}
-
-        return "[SYNAPTIC]: " + postProcessForCoherence(response);
-        
-    } catch(const exception& e) {
-        cerr << "Generation error: " << e.what() << endl;
-        return "[SYNAPTIC]: Error generating response";
-    }
+    // The words that were spoken still reach the sensory field.
+    try { tpGroundingPulse(); } catch(...) {}
+    return reply;
 }
 
 
@@ -10469,7 +10395,7 @@ NexusDreamFragment synthesizeDreamFragment(const NexusDreamFocus& focus,
 
 // ============================================================
 // FORK THOUGHTS
-// Synaptic can maintain N parallel thought streams simultaneously.
+// I.R.I.S can maintain N parallel thought streams simultaneously.
 // Each fork is an independent SentencePlan + partial generation
 // that runs autonomously in the background, separate from the
 // main response generation.
@@ -10678,7 +10604,7 @@ void tickForkThoughts() {
 
 // ============================================================
 // REM SLEEP CYCLE
-// Synaptic runs consolidation cycles periodically (every REM_PERIOD gens)
+// I.R.I.S runs consolidation cycles periodically (every REM_PERIOD gens)
 // or when triggered by high phi + high memory load.
 //
 // REM cycle stages:
@@ -11146,6 +11072,11 @@ void sv(const string& f) {
     
     // ===== WORKING MEMORY =====
     o << "WM_CAPACITY:" << WM.capacity << "\n";
+
+    // ===== I.R.I.S LANGUAGE CORE =====
+    o << "IRIS_LANGUAGE_BEGIN\n";
+    iris::language().save(o);
+    o << "IRIS_LANGUAGE_END\n";
     
     o.close();
     cout << "[Saved " << S.N.size() << " neurons, " 
@@ -11167,6 +11098,12 @@ void ld(const string& f) {
     
     while(getline(i, l)) {
         if(l.empty()) continue;
+
+        // The learned language is loaded as a block of its own.
+        if(l == "IRIS_LANGUAGE_BEGIN") {
+            try { iris::language().load(i); } catch(...) {}
+            continue;
+        }
         
         try {
             // Version check
@@ -11778,6 +11715,7 @@ string generateMetacognition(){
 #define CP_BRIGHT  6
 #define CP_DIM     7
 #define CP_TITLEBAR 8
+#define CP_BG       9
 
 // Print a string at (row,0) truncated to terminal width, clear rest of line
 static void tui_print(int row, const string& s) {
@@ -11846,8 +11784,12 @@ static int tui_wrap(int start_row, const string& prefix, const string& text,
             if(wb > pos) end = wb;
         }
         string chunk = full.substr(pos, end - pos);
-        mvprintw(start_row + rows_used, col_offset, "%s", chunk.c_str());
-        clrtoeol();
+        if(col_offset > 0) {
+            string pad((size_t)col_offset, ' ');
+            tui_printc(start_row + rows_used, CP_BG, pad + chunk);
+        } else {
+            tui_printc(start_row + rows_used, CP_BG, chunk);
+        }
         rows_used++;
         pos = end;
         while(pos < n && full[pos] == ' ') pos++;  // skip spaces at wrap point
@@ -11875,312 +11817,73 @@ static string tui_dur(double sec) {
 
 // ── Main TUI draw function ────────────────────────────────────────────────────
 // Returns the row after the last drawn line.
+// ── Main TUI draw function ───────────────────────────────────────────────────
+// Minimal by design: a header, one line of state, the last exchange, keys.
 int draw_ui(int /*unused*/) {
     int cols = getmaxx(stdscr);
     int rows_avail = getmaxy(stdscr);
     if(cols < 8)  cols = 80;
     if(rows_avail < 10) rows_avail = 24;
+
+    // A cyan ground, painted once per frame so every line sits on it.
+    const string blank((size_t)cols, ' ');
+    for(int r = 0; r < rows_avail; ++r) tui_printc(r, CP_BG, blank);
+
     int row = 0;
 
-    // ── Title bar ─────────────────────────────────────────────────────────────
+    // ── Header ───────────────────────────────────────────────────────────────
     {
-        string title = " Synaptic - WolfTech Innovations ";
-        string bar(cols, ' ');
-        int pad = max(0, (cols - (int)title.size()) / 2);
-        for(int i = 0; i < (int)title.size() && pad + i < cols; i++)
-            bar[pad + i] = title[i];
-        if(has_colors()) attron(COLOR_PAIR(CP_TITLEBAR) | A_BOLD);
-        mvprintw(row, 0, "%s", bar.c_str());
-        if(has_colors()) attroff(COLOR_PAIR(CP_TITLEBAR) | A_BOLD);
+        const string name  = " I.R.I.S ";
+        const string right = " Kiba Labs, LLC ";
+        string bar((size_t)cols, ' ');
+        for(size_t i = 0; i < name.size() && i < (size_t)cols; ++i) bar[i] = name[i];
+        if((int)right.size() < cols)
+            for(size_t i = 0; i < right.size(); ++i)
+                bar[(size_t)cols - right.size() + i] = right[i];
+        tui_printc(row, CP_HEADER, bar);
         row++;
     }
 
-    // ── Consciousness metrics row ──────────────────────────────────────────────
-    double psi = consciousness_formula.psi_history.empty() ? 0.0 :
-                 consciousness_formula.psi_history.back();
-    {
-        // Build tokens, fit as many as COLS allows
-        char buf[256];
-        snprintf(buf, sizeof(buf),
-            "Gen:%-6d  \xce\xa8:%.4f  \xce\xa6:%.4f  \xce\xa6-Int:%.4f  Sentience:%.1f%%  Valence:%+.3f",
-            S.g, psi,
-            consciousness.phi_value, consciousness.integrated_information,
-            S.sentience_ratio, S.current_valence);
-        if(has_colors()) attron(COLOR_PAIR(CP_HEADER) | A_BOLD);
-        tui_print(row, buf); row++;
-        if(has_colors()) attroff(COLOR_PAIR(CP_HEADER) | A_BOLD);
-    }
-
-    // ── Phi + valence bars ────────────────────────────────────────────────────
-    {
-        string phi_bar = "  \xce\xa6 " + tui_bar(consciousness.phi_value, 24);
-        string val_bar = "  Valence " + tui_bar((S.current_valence + 1.0)*0.5, 24);
-        string sent_bar= "  Sent    " + tui_bar(S.sentience_ratio * 0.01, 24);
-        // Fit two bars per line if wide enough, else stack
-        if(cols >= 80) {
-            char lb[128];
-            snprintf(lb, sizeof(lb), "%-38s  %-38s", phi_bar.c_str(), val_bar.c_str());
-            tui_print(row, lb); row++;
-            tui_print(row, sent_bar); row++;
-        } else {
-            tui_print(row, phi_bar);   row++;
-            tui_print(row, val_bar);   row++;
-            tui_print(row, sent_bar);  row++;
-        }
-    }
-
-    // ── HDT / awareness metrics ───────────────────────────────────────────────
-    tui_section(row, "Metrics"); row++;
+    // ── State ────────────────────────────────────────────────────────────────
     {
         char buf[256];
         snprintf(buf, sizeof(buf),
-            "H:%.4f  R:%.4f  AL:%.4f  Meta:%.4f  Emerge:%.4f  BH:%.4f",
-            S.hdt_val, S.r1p1_val, S.al, S.metacognitive_awareness,
-            S.emerge_out1, S.bh);
-        tui_print(row, buf); row++;
+            "  \xcf\x86 %.3f   valence %+.2f   words %lu   learned %lu   gen %d",
+            consciousness.phi_value, S.current_valence,
+            (unsigned long)iris::language().lexiconSize(),
+            (unsigned long)iris::language().learnedWordCount(),
+            S.g);
+        string line(buf);
+        if((int)line.size() > cols) line.resize((size_t)cols);
+        tui_printc(row, CP_DIM, line);
+        row += 2;
+    }
 
-        snprintf(buf, sizeof(buf),
-            "Qualia:%lu  QualiaVal:%.3f  Cycles:%d  thal:%.4f  Coherence:%.4f",
-            (unsigned long)consciousness.active_qualia.size(),
-            calculate_qualia_valence(),
-            consciousness.conscious_cycles,
-            consciousness.thalamocortical_binding,
-            sentence_coherence_scores.empty() ? 0.0 : sentence_coherence_scores.back());
-        tui_print(row, buf); row++;
-
-        // Phi Sparkline
-        if(!consciousness_formula.psi_history.empty()) {
-            string spark = "  \xce\xa8 hist: [";
-            int spark_len = min((int)consciousness_formula.psi_history.size(), cols - 20);
-            if(spark_len > 60) spark_len = 60;
-            for(int i = (int)consciousness_formula.psi_history.size() - spark_len; i < (int)consciousness_formula.psi_history.size(); i++) {
-                double v = max(0.0, min(1.0, consciousness_formula.psi_history[i]));
-                static const char* chars[] = {" ", "\xe2\x96\x81", "\xe2\x96\x82", "\xe2\x96\x83", "\xe2\x96\x84", "\xe2\x96\x85", "\xe2\x96\x86", "\xe2\x96\x87", "\xe2\x96\x88"};
-                int idx = (int)(v * 8);
-                spark += chars[idx];
-            }
-            spark += "]";
-            tui_printc(row, CP_ACCENT, spark); row++;
+    // ── Last exchange ────────────────────────────────────────────────────────
+    if(!conversation_history.empty()) {
+        const ConversationTurn& t = conversation_history.back();
+        if(!t.user_input.empty()) {
+            row += tui_wrap(row, "you   ", t.user_input, 3);
+            row++;
         }
+        if(!t.synaptic_response.empty())
+            row += tui_wrap(row, "iris  ", t.synaptic_response, 6);
+    } else {
+        tui_printc(row, CP_DIM, "  say something. i learn from every word you give me.");
+        row += 2;
     }
 
-    // ── Vocabulary / memory stats ─────────────────────────────────────────────
+    // ── Footer ───────────────────────────────────────────────────────────────
     {
-        char buf[256];
-        snprintf(buf, sizeof(buf),
-            "Vocab:%-6lu  Tokens:%-6lu  Concepts:%-6lu  Neurons:%-5lu  Emb:1024-dim",
-            (unsigned long)token_concept_embedding_map.size(),
-            (unsigned long)S.tokens.size(),
-            (unsigned long)S.concepts.size(),
-            (unsigned long)S.N.size());
-        tui_print(row, buf); row++;
-
-        snprintf(buf, sizeof(buf),
-            "Bigrams:%-7lu  Trigrams:%-7lu  4grams:%-7lu  Memories:%-5lu  Goals:%lu",
-            (unsigned long)bigram_counts.size(),
-            (unsigned long)trigram_counts.size(),
-            (unsigned long)fourgram_counts.size(),
-            (unsigned long)S.episodic_memory.size(),
-            (unsigned long)goal_system.size());
-        tui_print(row, buf); row++;
-    }
-
-    // ── Genealogy / Eigentoken ─────────────────────────────────────────────────
-    {
-        char buf[256];
-        snprintf(buf, sizeof(buf),
-            "Genealogy:%lu links  Eigentokens:%s  EigenGen:%-5d  HebbMean:%.1f tokens",
-            (unsigned long)concept_genealogy.size(),
-            eigentoken_basis.valid ? to_string((int)eigentoken_basis.tokens.size()).c_str() : "pending",
-            eigentoken_basis.computed_gen,
-            (double)global_embedding_mean_count);
-        tui_print(row, buf); row++;
-    }
-
-    // ── CDR / Cross-domain ─────────────────────────────────────────────────────
-    {
-        string cdr_str = cdr.summary();
-        tui_wrap(row, "", cdr_str, 2); row++;
-    }
-
-    // ── Goal / Plan ────────────────────────────────────────────────────────────
-    tui_section(row, "Goal & Plan"); row++;
-    {
-        string goal_name = current_plan.actions.empty() ?
-            "explore_maximize_coherence" : current_plan.actions[0];
-        char buf[256];
-        snprintf(buf, sizeof(buf),
-            "Goal: %-28s  Depth:%-3d  Conf:%.3f",
-            goal_name.substr(0,28).c_str(),
-            current_plan.depth, current_plan.confidence);
-        if(has_colors()) attron(COLOR_PAIR(CP_ACCENT));
-        tui_print(row, buf); row++;
-        if(has_colors()) attroff(COLOR_PAIR(CP_ACCENT));
-
-        snprintf(buf, sizeof(buf),
-            "Psi-Traj:%.4f  CS-k:8  QualiaVal:%.3f  CommPressure:%.3f",
-            psi,
-            calculate_qualia_valence(),
-            computeCommunicativePressure());
-        tui_print(row, buf); row++;
-    }
-
-    // ── REM / Sleep ────────────────────────────────────────────────────────────
-    tui_section(row, "REM / Sleep"); row++;
-    {
-        static const char* REM_NAMES[] = {
-            "AWAKE", "LIGHT_SLEEP", "DREAMING", "CONSOLIDATING", "INTEGRATING"};
-        int ri2 = (int)S.current_rem_stage;
-        const char* stage_name = (ri2 >= 0 && ri2 <= 4) ? REM_NAMES[ri2] : "UNKNOWN";
-        int cp = (S.current_rem_stage == REMStage::AWAKE) ? CP_GOOD :
-                 (S.current_rem_stage == REMStage::DREAMING) ? CP_ACCENT : CP_WARN;
-        char buf[256];
-        snprintf(buf, sizeof(buf),
-            "Stage:%-14s  Forks:%-3d  Dreams:%-3d  NextREM:%-5d  Memories:%-4lu",
-            stage_name,
-            (int)active_forks.size(),
-            (int)current_dreams.size(),
-            max(0, (S.last_rem_gen + REM_PERIOD) - S.g),
-            (unsigned long)S.episodic_memory.size());
-        if(has_colors()) attron(COLOR_PAIR(cp));
-        tui_print(row, buf); row++;
-        if(has_colors()) attroff(COLOR_PAIR(cp));
-
-        // Consolidation: show top-3 memory strength bars
-        if(!S.episodic_memory.empty()) {
-            int show = min(3, (int)S.episodic_memory.size());
-            for(int mi = (int)S.episodic_memory.size() - show;
-                mi < (int)S.episodic_memory.size() && row < rows_avail - 10; mi++) {
-                auto& m = S.episodic_memory[mi];
-                string mbar = tui_bar(m.consolidation_strength, 14);
-                char mb[192];
-                snprintf(mb, sizeof(mb), "  Mem[%2d] consol:%s cort:%.2f  %.40s",
-                    mi, mbar.c_str(), m.cortical_consolidation,
-                    m.content.substr(0, 40).c_str());
-                tui_print(row, mb); row++;
-            }
-        }
-    }
-
-    // ── CognitionMatrix ────────────────────────────────────────────────────────
-    tui_section(row, "Cognition Matrix"); row++;
-    {
-        static const char* DIM_LABELS[] = {"phi","val","qua","mem","att","gol","met","emb"};
-        // Show current column + sparkline of last CM_COLS columns
-        for(int r2 = 0; r2 < CM_ROWS && row < rows_avail - 8; r2++) {
-            char buf[192];
-            string spark = "  hist:[";
-            for(int c = 0; c < CM_COLS; c++) {
-                double v = CogM_State[r2][c];
-                char ch = v < 0.2 ? '_' : v < 0.4 ? '.' : v < 0.6 ? '-' :
-                          v < 0.8 ? '=' : '#';
-                spark += ch;
-            }
-            spark += "]";
-            snprintf(buf, sizeof(buf), "  %-3s %+.4f %s",
-                DIM_LABELS[r2], CogM_State[r2][0], spark.c_str());
-            tui_print(row, buf); row++;
-        }
-    }
-
-    // ── Active fork thoughts ───────────────────────────────────────────────────
-    if(!active_forks.empty() && row < rows_avail - 6) {
-        tui_section(row, "Fork Thoughts"); row++;
-        for(auto& f : active_forks) {
-            if(row >= rows_avail - 5) break;
-            string partial_str;
-            for(size_t i = 0; i < f.partial.size() && i < 5; i++)
-                partial_str += f.partial[i] + " ";
-            char buf[192];
-            snprintf(buf, sizeof(buf),
-                "  Fork#%d e:%.2f coh:%.2f val:%+.2f  [%s]",
-                f.fork_id, f.energy, f.coherence, f.valence,
-                partial_str.substr(0, 40).c_str());
-            tui_print(row, buf); row++;
-        }
-    }
-
-    // ── Top Genealogy links ────────────────────────────────────────────────────
-    if(!concept_genealogy.empty() && row < rows_avail - 5) {
-        tui_section(row, "Concept Genealogy (top 4)"); row++;
-        // Collect top-4 by reinforce_count
-        vector<const ConceptLink*> top;
-        for(auto& kv : concept_genealogy) top.push_back(&kv.second);
-        sort(top.begin(), top.end(),
-             [](const ConceptLink* a, const ConceptLink* b){ return a->reinforce_count > b->reinforce_count; });
-        int shown = 0;
-        for(auto* cl : top) {
-            if(shown >= 4 || row >= rows_avail - 4) break;
-            char buf[160];
-            snprintf(buf, sizeof(buf),
-                "  %-12s \xe2\x86\x94 %-12s  str:%.3f  x%d  born:g%-5d  phi@birth:%.3f",
-                cl->token_a.substr(0,12).c_str(),
-                cl->token_b.substr(0,12).c_str(),
-                cl->strength, cl->reinforce_count,
-                cl->birth_gen, cl->birth_phi);
-            tui_print(row, buf); row++;
-            shown++;
-        }
-    }
-
-    // ── HB-RXR1 Reality Consensus Engine ──────────────────────────────────────
-    if(row < rows_avail - 10) {
-        tui_section(row, "HB-RXR1 Reality Consensus"); row++;
-        char buf[256];
-        string tname = HB_RXR1::current_target.name;
-        if(tname.size() > 30) tname = tname.substr(0, 27) + "...";
-        snprintf(buf, sizeof(buf), "  Target: %-30s  Pressure: %.4f%s",
-            tname.c_str(), HB_RXR1::coherence_pressure,
-            HB_RXR1::manifested ? "  !! OVERLOAD !!" : "");
-        if(HB_RXR1::manifested) attron(COLOR_PAIR(CP_ALERT) | A_BOLD | A_BLINK);
-        tui_print(row, buf); row++;
-        if(HB_RXR1::manifested) attroff(COLOR_PAIR(CP_ALERT) | A_BOLD | A_BLINK);
-
-        snprintf(buf, sizeof(buf), "  Ma:%.2f Sz:%.2f Wl:%.2f Tx:%.2f De:%.2f Te:%.2f Sl:%.2f Px:%.2f",
-            HB_RXR1::current_target.mass_n, HB_RXR1::current_target.size_n,
-            HB_RXR1::current_target.wavelength_n, HB_RXR1::current_target.texture_n,
-            HB_RXR1::current_target.density_n, HB_RXR1::current_target.temp_n,
-            HB_RXR1::current_target.solidity_n, HB_RXR1::current_target.proximity_n);
-        tui_print(row, buf); row++;
-
-        auto r = HB_RXR1::last_res;
-        string l_bar = tui_bar((r.eL+1.0)/2.0, 12);
-        string m_bar = tui_bar((r.eM+1.0)/2.0, 12);
-        string h_bar = tui_bar((r.eH+1.0)/2.0, 12);
-        string ir_bar= tui_bar((r.IR+1.0)/2.0, 12);
-
-        string bars = "  eL:" + l_bar + " eM:" + m_bar + " eH:" + h_bar + " IR:" + ir_bar;
-        tui_print(row, bars); row++;
-
-        snprintf(buf, sizeof(buf), "  Obs:%-5d  Entropy:%.4f  CF-Coh:%.4f  Arousal:%.4f",
-            r.N, r.ne, r.cf_coh, HB_RXR1::aro_in);
-        tui_print(row, buf); row++;
-    }
-
-    // ── Thought Stream ────────────────────────────────────────────────────────
-    if(!S.internal_thoughts.empty()) {
-        tui_section(row, "Thought Stream"); row++;
-        int max_show = rows_avail - row - 2;
-        int show = min((int)S.internal_thoughts.size(), max_show);
-        for(int i = (int)S.internal_thoughts.size() - show; i < (int)S.internal_thoughts.size(); i++) {
-            if(row >= rows_avail - 1) break;
-            tui_printc(row, CP_BRIGHT, "  \xce\xbb " + S.internal_thoughts[i]); row++;
-        }
-    }
-
-    // ── Footer Help Bar ───────────────────────────────────────────────────────
-    row = rows_avail - 1;
-    {
-        string help = " [Q]uit | [S]ave | [I]nput (API) | [G]en: " + to_string(S.g) + " ";
-        string bar(cols, ' ');
-        int pad = max(0, (cols - (int)help.size()) / 2);
-        for(int i = 0; i < (int)help.size() && pad + i < cols; i++)
-            bar[pad + i] = help[i];
-        tui_printc(row, CP_TITLEBAR, bar);
+        const string keys = " q quit    s save    i api ";
+        string bar((size_t)cols, ' ');
+        for(size_t i = 0; i < keys.size() && i < (size_t)cols; ++i) bar[i] = keys[i];
+        tui_printc(rows_avail - 1, CP_HEADER, bar);
     }
 
     return row;
 }
+
 Neuron genN(int parent_id) {
     Neuron n;
     n.id = S.total_neurons_ever++;
@@ -12204,7 +11907,7 @@ Neuron genN(int parent_id) {
     return n;
 }
 // ============================================================
-// TOKI PONA DEEP GROUNDING SYSTEM — WolfTech / Synaptic
+// TOKI PONA DEEP GROUNDING SYSTEM — Kiba Labs / I.R.I.S
 // ============================================================
 // Every TP word is defined as a semantic coordinate:
 //   { word, valence, arousal, phi_weight, domain, english_neighbors[] }
@@ -12490,7 +12193,7 @@ static vector<double> tpBuildEmbedding(const TokiPonaWord& w, int word_idx) {
 
 // ══════════════════════════════════════════════════════════════════════════════
 // QUAD-DIRECTIONAL TOKI PONA GROUNDING SYSTEM
-// WolfTech / Synaptic — Chinese Room Escape Architecture
+// Kiba Labs / I.R.I.S — Chinese Room Escape Architecture
 //
 // The Chinese Room argument says: symbol manipulation without understanding
 // is not meaning. The escape: meaning IS the pattern of causal relations
@@ -12513,7 +12216,7 @@ static vector<double> tpBuildEmbedding(const TokiPonaWord& w, int word_idx) {
 // tp_grounding_fibers is defined in the 4D Sensory Field section above.
 
 // ============================================================
-// 256-DIRECTION GROUNDING ENGINE — WolfTech / Synaptic
+// 256-DIRECTION GROUNDING ENGINE — Kiba Labs / I.R.I.S
 // ============================================================
 
 static constexpr int TP256_GROUPS = 16;
@@ -12816,7 +12519,7 @@ void tpDir1_WordToConsciousness(const TokiPonaWord& w, double activation) {
 // ── DIR 2: Consciousness → TP word embedding ─────────────────────────────────
 // The live state of the system reshapes the TP word's embedding.
 // This is meaning-as-state-coupling: what "pona" means RIGHT NOW depends on
-// whether Synaptic is integrated, alert, emotionally positive, etc.
+// whether I.R.I.S is integrated, alert, emotionally positive, etc.
 void tpDir2_ConsciousnessToWord(const string& word, TokiPonaWord const& lex,
                                   TpGroundingFiber& fiber) {
     auto it = token_concept_embedding_map.find(word);
@@ -13025,7 +12728,7 @@ void tpDir3_WordToSubsystems(const TokiPonaWord& w, double activation,
 // This is the Chinese Room escape: understanding is the pattern of influence,
 // not symbol-matching. When "pona" causes joy, reinforces coherence goals,
 // and is recalled from episodic memory in positive contexts — the system
-// understands "pona" the way Synaptic understands anything: through causal role.
+// understands "pona" the way I.R.I.S understands anything: through causal role.
 void tpDir4_SubsystemsToWord(const string& word, const TokiPonaWord& lex,
                                TpGroundingFiber& fiber) {
     auto it = token_concept_embedding_map.find(word);
@@ -13984,14 +13687,14 @@ string selectCoherentSeed() {
     // SEMANTIC ALIGNMENT — how well the candidate's embedding matches
     // the current internal state vector (valence, phi, attention, qualia).
     // Uses cosine similarity between candidate embedding and a state probe
-    // vector built from live Synaptic metrics.
+    // vector built from live I.R.I.S metrics.
     //
     // COHERENCY — bigram connectivity: how many strong outgoing bigrams
     // the candidate has, log-scaled to avoid frequency domination.
     //
     // Both scores normalised to [0,1] before combining so neither axis
     // overwhelms the other. Temperature-sampled rather than argmax so
-    // Synaptic does not always start the same sentence.
+    // I.R.I.S does not always start the same sentence.
 
     static const double W_SEM = 0.55;   // semantic weight
     static const double W_COH = 0.45;   // coherency weight
@@ -14004,7 +13707,7 @@ string selectCoherentSeed() {
         "tenpo", "taso", "ken", "pilin", "sona", "nasin", "kulupu"
     };
 
-    // ── Build state probe vector from live Synaptic metrics ─────────────────────
+    // ── Build state probe vector from live I.R.I.S metrics ─────────────────────
     // Dimensions mirror the TP embedding layout:
     //   dim 0-7:  valence  → current_valence
     //   dim 8-15: arousal  → attention_focus
@@ -14086,7 +13789,7 @@ string selectCoherentSeed() {
 
     // ── Temperature sampling (not argmax) ─────────────────────────────────────
     // Raises scores to 1/TEMP power then samples proportionally —
-    // high-scoring seeds still win most of the time but Synaptic gets variety.
+    // high-scoring seeds still win most of the time but I.R.I.S gets variety.
     vector<double> weights;
     double wsum = 0.0;
     for(auto& s : scores) {
@@ -14434,13 +14137,13 @@ static void boot_warn(const char* msg) {
 
 int main(){
     signal(SIGABRT, [](int){
-        fprintf(stderr, "\n[SYNAPTIC] SIGABRT — out of memory or assertion failure.\n");
+        fprintf(stderr, "\n[I.R.I.S] SIGABRT — out of memory or assertion failure.\n");
         fflush(stderr);
         exit(1);
     });
     signal(SIGINT, [](int){
         endwin();
-        fprintf(stdout, "\n\033[1;37m[SYNAPTIC]\033[0m Caught SIGINT — saving state...\n");
+        fprintf(stdout, "\n\033[1;37m[I.R.I.S]\033[0m Caught SIGINT — saving state...\n");
         fflush(stdout);
         try { sv("state.dat"); fprintf(stdout, "\033[1;32m[  OK  ]\033[0m State saved.\n"); } catch(...) {
             fprintf(stderr, "[ WARN ] Save failed!\n");
@@ -14450,7 +14153,7 @@ int main(){
     });
     signal(SIGTERM, [](int){
         endwin();
-        fprintf(stdout, "\n\033[1;37m[SYNAPTIC]\033[0m Caught SIGTERM — saving state...\n");
+        fprintf(stdout, "\n\033[1;37m[I.R.I.S]\033[0m Caught SIGTERM — saving state...\n");
         fflush(stdout);
         try { sv("state.dat"); fprintf(stdout, "\033[1;32m[  OK  ]\033[0m State saved.\n"); } catch(...) {}
         fflush(stdout);
@@ -14459,13 +14162,14 @@ int main(){
 
     // ── Splash ────────────────────────────────────────────────────────────
     fprintf(stdout,
-        "\033[1;36m  WolfTech Innovations — Synaptic\033[0m\n"
-        "\033[0;37m  147-Layer Processing  |  1024-dim Embeddings  |  IIT+GWT+HOT\033[0m\n"
+        "\033[1;36m  I.R.I.S\033[0m  \033[0;37mby Kiba Labs, LLC\033[0m\n"
+        "\033[0;37m  Intelligent Reasoning Integration System\033[0m\n"
+        "\033[0;36m  semantic plane  |  context window  |  English\033[0m\n"
         "\n");
     fflush(stdout);
 
     try {
-        boot_info("Starting Synaptic boot sequence...");
+        boot_info("Starting I.R.I.S boot sequence...");
 
         boot_info("Loading module integrations");
         module_integration::update_all_modules(S);
@@ -14512,13 +14216,33 @@ int main(){
         HB_RXR1::init();
         boot_ok("HB-RXR1 Engine initialized");
 
-        // ── Semantic grounding bootstrap ──────────────────────────────────────
-        boot_info("Bootstrapping semantic grounding system");
+        // ── I.R.I.S language core ────────────────────────────────────────────
+        boot_info("Bootstrapping the I.R.I.S language core");
         try {
-            bootstrap_toki_pona_full();
-            boot_ok("Semantic lexicon grounded (137 entries, quad-directional)");
+            // Words are grounded in the system's own semantic space when it
+            // has one, and in the context they arrive in when it does not.
+            iris::language().setGrounder([](const std::string& word, iris::SemVec& out) -> bool {
+                auto it = token_concept_embedding_map.find(word);
+                if(it == token_concept_embedding_map.end()) return false;
+                const vector<double>& emb = it->second.embedding;
+                if(emb.size() < (size_t)iris::SEM_DIM) return false;
+                for(int k = 0; k < iris::SEM_DIM; ++k) {
+                    double v = 0.0;
+                    size_t n = 0;
+                    for(size_t d = (size_t)k; d < emb.size(); d += (size_t)iris::SEM_DIM) {
+                        v += emb[d];
+                        n++;
+                    }
+                    v = n ? v / (double)n : 0.0;
+                    out[k] = (k % 2 == 0) ? v : -v;
+                }
+                return true;
+            });
+            iris::language().boot();
+            boot_ok(("I.R.I.S language core online — " +
+                     to_string(iris::language().lexiconSize()) + " words").c_str());
         } catch(const exception& e) {
-            boot_warn(("TP Bootstrap error: " + string(e.what())).c_str());
+            boot_warn(("I.R.I.S language error: " + string(e.what())).c_str());
         }
 
         boot_info("Starting web server on port 8080");
@@ -14532,7 +14256,7 @@ int main(){
             boot_warn(("Web server failed: " + string(e.what())).c_str());
         }
 
-        fprintf(stdout, "\n\033[1;32m[  OK  ]\033[0m Synaptic is running. Web interface at http://localhost:8080\n");
+        fprintf(stdout, "\n\033[1;32m[  OK  ]\033[0m I.R.I.S is running. Web interface at http://localhost:8080\n");
         fprintf(stdout, "\033[0;37m        Press Ctrl+C to save and exit.\n\033[0m\n");
         fflush(stdout);
 
@@ -14541,14 +14265,17 @@ int main(){
         initscr();
         if(has_colors()) {
             start_color();
-            init_pair(CP_HEADER,   COLOR_CYAN,    COLOR_BLACK);
-            init_pair(CP_GOOD,     COLOR_GREEN,   COLOR_BLACK);
-            init_pair(CP_WARN,     COLOR_YELLOW,  COLOR_BLACK);
-            init_pair(CP_ALERT,    COLOR_RED,     COLOR_BLACK);
-            init_pair(CP_ACCENT,   COLOR_MAGENTA, COLOR_BLACK);
-            init_pair(CP_BRIGHT,   COLOR_WHITE,   COLOR_BLACK);
-            init_pair(CP_DIM,      COLOR_BLUE,    COLOR_BLACK);
-            init_pair(CP_TITLEBAR, COLOR_BLACK,   COLOR_CYAN);
+            // One colour and one contrast: black ink on a cyan ground,
+            // with the bars inverted. Nothing else.
+            init_pair(CP_BG,       COLOR_BLACK, COLOR_CYAN);
+            init_pair(CP_HEADER,   COLOR_CYAN,  COLOR_BLACK);
+            init_pair(CP_GOOD,     COLOR_BLACK, COLOR_CYAN);
+            init_pair(CP_WARN,     COLOR_BLACK, COLOR_CYAN);
+            init_pair(CP_ALERT,    COLOR_BLACK, COLOR_CYAN);
+            init_pair(CP_ACCENT,   COLOR_CYAN,  COLOR_BLACK);
+            init_pair(CP_BRIGHT,   COLOR_BLACK, COLOR_CYAN);
+            init_pair(CP_DIM,      COLOR_BLUE,  COLOR_CYAN);
+            init_pair(CP_TITLEBAR, COLOR_CYAN,  COLOR_BLACK);
         }
         cbreak();
         noecho();
@@ -14682,15 +14409,15 @@ int main(){
         }
 
         endwin();
-        fprintf(stdout, "\033[1;37m[SYNAPTIC]\033[0m Shutdown complete.\n");
+        fprintf(stdout, "\033[1;37m[I.R.I.S]\033[0m Shutdown complete.\n");
 
     } catch(const exception& e) {
         endwin();
-        fprintf(stderr, "[SYNAPTIC] Fatal: %s\n", e.what());
+        fprintf(stderr, "[I.R.I.S] Fatal: %s\n", e.what());
         try { sv("state_fatal_error.dat"); } catch(...) {}
         return 1;
     } catch(...) {
-        fprintf(stderr, "[SYNAPTIC] Unknown fatal error\n");
+        fprintf(stderr, "[I.R.I.S] Unknown fatal error\n");
         try { sv("state_unknown_error.dat"); } catch(...) {}
         return 1;
     }

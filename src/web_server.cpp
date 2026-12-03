@@ -158,13 +158,40 @@ void WebServer::run_server() {
             continue;
         }
 
-        char buffer[8192] = {0};
-        int recv_len = recv(client_socket, buffer, sizeof(buffer) - 1, 0);
+        // Read the whole request: headers and the body the headers announce.
+        // One recv() is not enough — the body can arrive in a second segment.
+        std::string request_text;
+        char buffer[8192];
+        std::size_t header_end = std::string::npos;
+        std::size_t body_length = 0;
+        while (request_text.size() < 1048576) {
+            int recv_len = recv(client_socket, buffer, sizeof(buffer), 0);
+            if (recv_len <= 0) break;
+            request_text.append(buffer, (std::size_t)recv_len);
+            if (header_end == std::string::npos) {
+                header_end = request_text.find("\r\n\r\n");
+                if (header_end != std::string::npos) {
+                    std::string head = request_text.substr(0, header_end);
+                    std::transform(head.begin(), head.end(), head.begin(),
+                                   [](unsigned char c) { return (char)std::tolower(c); });
+                    const std::size_t p = head.find("content-length:");
+                    if (p != std::string::npos) {
+                        try {
+                            body_length = (std::size_t)std::stoul(head.substr(p + 15));
+                        } catch (...) {
+                            body_length = 0;
+                        }
+                    }
+                }
+            }
+            if (header_end != std::string::npos &&
+                request_text.size() >= header_end + 4 + body_length)
+                break;
+        }
         
-        if (recv_len > 0) {
-            buffer[recv_len] = '\0';
+        if (!request_text.empty()) {
             try {
-                HttpRequest req = parse_request(std::string(buffer));
+                HttpRequest req = parse_request(request_text);
                 HttpResponse resp = handle_request(req);
                 std::string response_str = serialize_response(resp);
                 send(client_socket, response_str.c_str(), response_str.length(), 0);

@@ -1,4 +1,4 @@
-# Nexus' BUILD SYSTEM - Complete automation with UI and training
+# I.R.I.S BUILD SYSTEM - Complete automation with UI and training
 
 # Build target selection
 TARGET_OS ?= linux
@@ -12,7 +12,7 @@ CORPUS_DIR := corpus/
 
 # Platform-specific settings
 ifeq ($(TARGET_OS),windows)
-    TARGET := $(OUTPUT_DIR)synaptic.exe
+    TARGET := $(OUTPUT_DIR)iris.exe
     ZIG := zig
     CXX := zig c++
     CXXFLAGS := -std=c++2b -O3 -target x86_64-windows-gnu -DWINDOWS_BUILD -DNO_CURSES
@@ -22,7 +22,7 @@ ifeq ($(TARGET_OS),windows)
     USE_ZIG := 1
     TRAIN_SCRIPT := download_corpus.bat
 else
-    TARGET := $(OUTPUT_DIR)synaptic
+    TARGET := $(OUTPUT_DIR)iris
     CXX := g++
     CXXFLAGS := -std=c++23 -O3 -pthread -march=native -fopenmp
     LDFLAGS := -lncurses -lm -fopenmp
@@ -34,7 +34,7 @@ endif
 
 # Source files
 MAIN_SRC := $(SRC)main.cpp
-MODULE_SRCS := $(SRC)language_module.cpp \
+MODULE_SRCS := $(SRC)iris_language.cpp \
                $(SRC)consciousness_module.cpp \
                $(SRC)metacognition_module.cpp \
                $(SRC)module_integration.cpp \
@@ -50,7 +50,7 @@ SRCS := $(MAIN_SRC) $(MODULE_SRCS)
 OBJS := $(patsubst $(SRC)%.cpp,$(OBJ)%$(OBJ_EXT),$(SRCS))
 
 HEADERS := $(SRC)uac.h \
-           $(SRC)language_module.h \
+           $(SRC)iris_language.h \
            $(SRC)consciousness_module.h \
            $(SRC)embodiment_module.h \
            $(SRC)metacognition_module.h \
@@ -85,7 +85,7 @@ C_MAGENTA := \033[35m
 # Complete one-command setup
 complete-setup: install-zig setup-training setup-ui
 	@echo "$(C_GREEN)$(C_BOLD)════════════════════════════════════════════════$(C_RESET)"
-	@echo "$(C_GREEN)$(C_BOLD)  ✓ NEXUS AGI Complete Setup Finished!$(C_RESET)"
+	@echo "$(C_GREEN)$(C_BOLD)  ✓ I.R.I.S Complete Setup Finished!$(C_RESET)"
 	@echo "$(C_GREEN)$(C_BOLD)════════════════════════════════════════════════$(C_RESET)"
 	@echo ""
 	@echo "$(C_CYAN)Next steps:$(C_RESET)"
@@ -98,7 +98,7 @@ complete-setup: install-zig setup-training setup-ui
 both-full: both setup-ui
 	@echo "$(C_GREEN)$(C_BOLD)✓ Full build complete!$(C_RESET)"
 
-# Build Nexus engine
+# Build the I.R.I.S engine
 all: check-deps $(TARGET)
 	@echo "$(C_GREEN)$(C_BOLD)✓ Build complete for $(PLATFORM_NAME)!$(C_RESET)"
 	@echo "$(C_BLUE)Executable: $(TARGET)$(C_RESET)"
@@ -110,20 +110,20 @@ all: check-deps $(TARGET)
 setup-ui:
 	@echo "$(C_CYAN)Setting up .NET UI...$(C_RESET)"
 	@mkdir -p $(UI_DIR)
-	@if [ ! -f "$(UI_DIR)NexusUI.csproj" ]; then \
+	@if [ ! -f "$(UI_DIR)IrisUI.csproj" ]; then \
 		echo "$(C_YELLOW)Creating UI project files...$(C_RESET)"; \
-		echo '<Project Sdk="Microsoft.NET.Sdk">' > $(UI_DIR)NexusUI.csproj; \
-		echo '  <PropertyGroup>' >> $(UI_DIR)NexusUI.csproj; \
-		echo '    <OutputType>WinExe</OutputType>' >> $(UI_DIR)NexusUI.csproj; \
-		echo '    <TargetFramework>net8.0</TargetFramework>' >> $(UI_DIR)NexusUI.csproj; \
-		echo '    <Nullable>enable</Nullable>' >> $(UI_DIR)NexusUI.csproj; \
-		echo '  </PropertyGroup>' >> $(UI_DIR)NexusUI.csproj; \
-		echo '  <ItemGroup>' >> $(UI_DIR)NexusUI.csproj; \
-		echo '    <PackageReference Include="Avalonia" Version="11.0.10" />' >> $(UI_DIR)NexusUI.csproj; \
-		echo '    <PackageReference Include="Avalonia.Desktop" Version="11.0.10" />' >> $(UI_DIR)NexusUI.csproj; \
-		echo '    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.0.10" />' >> $(UI_DIR)NexusUI.csproj; \
-		echo '  </ItemGroup>' >> $(UI_DIR)NexusUI.csproj; \
-		echo '</Project>' >> $(UI_DIR)NexusUI.csproj; \
+		echo '<Project Sdk="Microsoft.NET.Sdk">' > $(UI_DIR)IrisUI.csproj; \
+		echo '  <PropertyGroup>' >> $(UI_DIR)IrisUI.csproj; \
+		echo '    <OutputType>WinExe</OutputType>' >> $(UI_DIR)IrisUI.csproj; \
+		echo '    <TargetFramework>net8.0</TargetFramework>' >> $(UI_DIR)IrisUI.csproj; \
+		echo '    <Nullable>enable</Nullable>' >> $(UI_DIR)IrisUI.csproj; \
+		echo '  </PropertyGroup>' >> $(UI_DIR)IrisUI.csproj; \
+		echo '  <ItemGroup>' >> $(UI_DIR)IrisUI.csproj; \
+		echo '    <PackageReference Include="Avalonia" Version="11.0.10" />' >> $(UI_DIR)IrisUI.csproj; \
+		echo '    <PackageReference Include="Avalonia.Desktop" Version="11.0.10" />' >> $(UI_DIR)IrisUI.csproj; \
+		echo '    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.0.10" />' >> $(UI_DIR)IrisUI.csproj; \
+		echo '  </ItemGroup>' >> $(UI_DIR)IrisUI.csproj; \
+		echo '</Project>' >> $(UI_DIR)IrisUI.csproj; \
 		$(MAKE) create-ui-source; \
 		cd $(UI_DIR) && dotnet restore; \
 	else \
@@ -134,7 +134,7 @@ create-ui-source:
 	@echo "Starting . . .""
 
 ui: $(TARGET) setup-ui
-	@echo "$(C_GREEN)$(C_BOLD)Starting NEXUS GUI...$(C_RESET)"
+	@echo "$(C_GREEN)$(C_BOLD)Starting I.R.I.S...$(C_RESET)"
 	@cd $(UI_DIR) && dotnet run
 
 build-ui: setup-ui
@@ -270,7 +270,7 @@ rebuild: clean all
 
 run: $(TARGET)
 ifeq ($(TARGET_OS),linux)
-	@echo "$(C_GREEN)$(C_BOLD)Starting Nexus...$(C_RESET)"
+	@echo "$(C_GREEN)$(C_BOLD)Starting I.R.I.S...$(C_RESET)"
 	@./$(TARGET)
 else
 	@echo "$(C_YELLOW)Cannot run Windows executable on Linux!$(C_RESET)"
@@ -288,8 +288,8 @@ modules: $(filter-out $(OBJ)main$(OBJ_EXT),$(OBJS))
 install: release
 ifeq ($(TARGET_OS),linux)
 	@echo "$(C_YELLOW)Installing to /usr/local/bin...$(C_RESET)"
-	@sudo cp $(TARGET) /usr/local/bin/Nexus
-	@sudo chmod +x /usr/local/bin/Nexus
+	@sudo cp $(TARGET) /usr/local/bin/iris
+	@sudo chmod +x /usr/local/bin/iris
 	@echo "$(C_GREEN)✓ Installed!$(C_RESET)"
 endif
 
@@ -300,12 +300,12 @@ endif
 package: both build-ui
 	@echo "$(C_CYAN)Creating release package...$(C_RESET)"
 	@mkdir -p release
-	@cp $(OUTPUT_DIR)Nexus release/ 2>/dev/null || true
-	@cp $(OUTPUT_DIR)Nexus.exe release/ 2>/dev/null || true
+	@cp $(OUTPUT_DIR)iris release/ 2>/dev/null || true
+	@cp $(OUTPUT_DIR)iris.exe release/ 2>/dev/null || true
 	@cp download_corpus.sh release/ 2>/dev/null || true
 	@cp download_corpus.bat release/ 2>/dev/null || true
 	@cp README.md release/ 2>/dev/null || true
-	@cd $(UI_DIR) && dotnet publish -c Release -o ../release/NexusUI 2>/dev/null || true
+	@cd $(UI_DIR) && dotnet publish -c Release -o ../release/IrisUI 2>/dev/null || true
 	@echo "$(C_GREEN)✓ Package created in release/$(C_RESET)"
 
 # ═══════════════════════════════════════════════════════════════════════

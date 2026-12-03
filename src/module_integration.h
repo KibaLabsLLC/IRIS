@@ -8,7 +8,7 @@
 struct State;
 
 // Include other headers AFTER forward declaration
-#include "language_module.h"
+#include "iris_language.h"
 #include "consciousness_module.h"
 #include "metacognition_module.h"
 

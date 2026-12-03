@@ -1,1 +1,241 @@
-# WIP
+# I.R.I.S
+
+**Intelligent Reasoning Integration System** — by **Kiba Labs, LLC**
+
+I.R.I.S is a cognitive engine with a language core of its own. It reads English,
+reasons over the meaning of words — grounded on a semantic plane — keeps a
+context window of what was just said, and answers in English in sentences of its
+own. It learns the words people use.
+
+This repository used to be Synaptic, an experiment whose language was Toki Pona.
+The language system has been replaced: I.R.I.S speaks English, and its words are
+chosen from meaning rather than from a fixed constructed vocabulary.
+
+---
+
+## The language core
+
+The language system lives in [`src/iris_language.h`](src/iris_language.h) and
+[`src/iris_language.cpp`](src/iris_language.cpp). It starts from a seed dialogue
+of about 360 exchanges across many subjects — work, study, science, feelings,
+music, small talk — so a subject has several examples to lean on instead of one
+generic sentence. It chooses each word from the meaning it is grounded to and the
+words that tend to follow the context.
+
+A reply opens on the subject of the prompt, and a second sentence is kept only
+when it stays on that subject.
+
+### 1. A semantic vector and its plane
+
+Every word carries a **32-dimensional semantic vector** (`SEM_DIM = 32`). It is
+not its spelling and it is not typed in by hand: it is learned from the words
+this word has been seen next to.
+
+- the co-occurrence counts of a word are weighted with **PPMI** (positive
+  pointwise mutual information), so frequent but meaningless pairs do not count,
+- those weights are folded into 32 dimensions with **random indexing**, a sparse
+  random projection that keeps a few ±1 entries per context feature; this is how
+  the space can still be built from a few hundred words,
+- the vectors are unit-normalised, so two words can be compared with a cosine.
+
+The space is then flattened onto its **principal 2-D plane**, found with power
+iteration on the vector covariance. Every word is **grounded to a nearby place on
+that plane**: the plane component of its vector, keeping a 10% residual so the
+full 32 dimensions still count. Words are placed beside each other by meaning,
+not by spelling:
+
+| pair | plane distance |
+|------|----------------|
+| `warm` / `joy` | 0.07 |
+| `warm` / `love` | 0.14 |
+| `warm` / `kind` | 0.15 |
+| `warm` / `war` | 1.40 |
+| `warm` / `cold` | 1.57 |
+
+A word that is new to I.R.I.S is placed on the plane before it is used: the
+plane point of a word is seeded from the host system's embedding (the *grounder*
+hook set in `main.cpp`), then corrected by its context as soon as it has been
+seen next to other words.
+
+When the system is about to speak, it builds a **target vector** from the words
+in its context window and from its own state (valence, arousal, φ, attention).
+Plausible words are then ranked by how near they are to that target, how likely
+they are to follow the context, and how much they belong to the prompt.
+
+### 2. Context-window probability
+
+Every word also carries the statistics of which words appear next to it, inside a
+rolling window of the last few words. For each position I.R.I.S estimates
+
+```
+P(next | context) = 0.62 · P(next | last two words)
+                  + 0.30 · P(next | last word)
+                  + 0.08 · P(next)
+```
+
+with backoff from the longer history to the shorter one. The chosen word is the
+candidate with the best combined score:
+
+```
+score = 0.42 · P(next | context)
+      + 0.22 · proximity(candidate, target)
+      + 0.08 · cosine(candidate, target)
+      + 0.14 · association with the words of the prompt
+      + 0.06 · how much the word is used at all
+```
+
+The first word of a reply also leans on where the prompt lives on the plane.
+A word with no occurrence after the current context is only allowed in when its
+meaning is very close to the target, which keeps a long sentence grammatical
+instead of dissolving into loosely related words.
+
+### Longer sentences
+
+The reply is planned from the state: `12 + 8·φ + 6·|valence|` words, at least 10
+and at most 26, with no sentence longer than 14 words and no more than two
+sentences. A sentence ends where sentences tend to end in the language seen so
+far (`endProbability`), and a new sentence restarts from the prompt so it stays
+on the subject.
+
+Each reply is composed **three times** and the attempt that reads best is kept.
+An attempt is scored by the average probability of its words, their average
+proximity to the subject, the number of repeated words, the number of fragments,
+and whether it ends on a word that closes a sentence.
+
+The candidates are sampled from a softmax over the top of the pool, so I.R.I.S is
+not deterministic. A short grammar gate removes the worst output (`the the`,
+`a are`, `I is`, a bare verb after a bare verb, `the` after `to`), and any pair
+of words is used once per sentence. Only the first sentence of a reply can be a
+question.
+
+### Learning new words
+
+Every input is learned before it is answered:
+
+- unknown words join the lexicon, grounded from the context they arrived in,
+- bigram and trigram counts are updated from the words around them,
+- `X means Y` is recorded as a definition, so `what is X` can be answered later,
+- words of a reply are associated with the words of the prompt that produced it.
+
+The completed exchange is linked so the next prompt continues the conversation.
+I.R.I.S does **not** learn its own wording: a model that echoes itself only ever
+says one thing.
+
+The learned language is saved with the rest of the state in `state.dat` and
+loaded on the next start.
+
+---
+
+## The rest of the engine
+
+The repository still contains the cognitive substrate that surrounded the old
+language: integrated information (φ), a global workspace, qualia, episodic
+memory, goals, metacognition, a 4D sensory field and the HB-RXR1 reality
+consensus tick. Those systems feed the language core through a `Percept`
+(valence, arousal, φ, attention) on every reply.
+
+The old constructed vocabulary is still compiled into that substrate (the sensory
+field and the token embeddings seed from it), but it no longer produces or reads
+language: every reply is chosen from the English lexicon and from the words the
+user has taught. The one thing the old language still does is provide a shape
+for a word through the semantic embedding, when one exists.
+
+---
+
+## Build
+
+Requirements: a C++23 compiler, `make`, ncurses (`libncurses-dev`), OpenMP.
+
+```bash
+make            # build for the current platform (output/iris)
+make linux      # build the Linux binary
+make windows    # cross-compile the Windows binary with Zig
+make both       # build both platforms
+make debug      # -g -O0 build
+make rebuild    # clean and build again
+```
+
+On Windows, `make windows` needs Zig (`make install-zig`).
+
+Run it:
+
+```bash
+make run        # build and start
+./output/iris
+```
+
+---
+
+## The interface
+
+The TUI is deliberately minimal. A cyan ground, black ink, one header, one line
+of state and the last exchange.
+
+```
+ I.R.I.S                                            Kiba Labs, LLC
+  φ 0.412   valence +0.12   words 442   learned 38   gen 728
+
+ you   hello
+ iris  hello, I am here with you.
+
+ q quit    s save    i api
+```
+
+| key | action |
+|-----|--------|
+| `q` | quit (state is saved) |
+| `s` | save the state now |
+| `i` | API input note |
+
+The same conversation is available over HTTP at `http://localhost:8080`.
+
+---
+
+## HTTP API
+
+| route | body | returns |
+|-------|------|---------|
+| `GET /` | — | the web client |
+| `POST /api/chat` | `{"message": "hello"}` | `{"status":"ok","response":"..."}` |
+| `POST /api/save` | — | `{"status":"saved"}` |
+| `POST /api/load` | — | `{"status":"loaded"}` |
+
+```bash
+curl -s -X POST http://localhost:8080/api/chat \
+     -d '{"message":"hello"}'
+```
+
+---
+
+## Project layout
+
+```
+src/
+  iris_language.{h,cpp}   the language core: semantic vectors, the plane, context window, learning
+  main.cpp                the cognitive loop, the TUI, save/load
+  agi_api.{h,cpp}         the HTTP API and web client
+  web_server.{h,cpp}      the HTTP server
+  consciousness_*.{h,cpp} integrated information and coherence
+  metacognition_module.*  self-model
+  memory_system.*         episodic memory
+  goal_planning.*         goals from valence
+  grammar_engine.*        grammar helpers
+  uac.h, struct.h, state.h  shared state and declarations
+  win_console.h           console wrapper for the Windows build
+  curses_compat.h         ncurses on Linux, the wrapper on Windows
+modules/                  optional Python helpers (not part of the build)
+```
+
+---
+
+## State
+
+`state.dat` holds the engine state, including the learned language. It is written
+on `s` and on exit, and loaded at startup when present. Delete it to start from
+the seed language.
+
+---
+
+## License
+
+© Kiba Labs, LLC. All rights reserved.
