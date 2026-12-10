@@ -1,3 +1,6 @@
+
+<img width="1536" height="1024" alt="Minimalist Geometric Iris Logo" src="https://github.com/user-attachments/assets/a701e939-ecba-4f46-8460-7b9bbf4df855" />
+
 # I.R.I.S
 
 **Intelligent Reasoning Integration System** — by **Kiba Labs, LLC**
