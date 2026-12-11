@@ -541,8 +541,25 @@ shows the holdout, not the selection score. The genome is saved to
 ### Data
 
 `market/prices.csv` holds `symbol,date,close`. It has 30 symbols (22 stocks, 7
-sector ETFs and SPY) and 501 daily bars to 2026-12-10. The engine reads the file
-at boot and does not use the network.
+sector ETFs and SPY) and 501 daily bars to 2026-12-10.
+
+The bars come from the Yahoo chart endpoint. It is free, needs no API key and
+no signup:
+
+```
+https://query1.finance.yahoo.com/v8/finance/chart/AAPL?range=2y&interval=1d
+```
+
+The engine pulls all 30 symbols 30 seconds after boot, then every six hours. It
+merges the new bars into `market/prices.csv` and rebuilds the cross-section.
+The pull takes about 6 seconds and runs in its own thread, so the page keeps
+answering. The **Sync data** button does the same pull on demand.
+
+If the network is down or the reply is empty, the engine keeps the cached file
+and the page says `cached bars · fetch failed`. The endpoint is public and
+unofficial, so it can change; the cached file keeps the predictor working if it
+does. The pull uses `curl`, which must be on the host (it is on this Linux
+build).
 
 ### Measured
 
@@ -570,6 +587,7 @@ shown as it is.
 |-------|------|---------|
 | `GET /` | — | the market dashboard |
 | `GET /api/market` | — | the full read: predictions, book, pi, self, evolution, equity, peers |
+| `POST /api/market/refresh` | — | pull fresh bars now: `{"status":"refreshed","note":"live · 30 symbols · 1 new bars"}` |
 | `POST /api/save` | — | `{"status":"saved"}` |
 | `POST /api/load` | — | `{"status":"loaded"}` |
 

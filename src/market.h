@@ -106,6 +106,7 @@ struct Snapshot {
     double piX = 0.5, piY = 0.5;
     double selfGain = 1.0, curiosity = 0.0, phi = 0.0, attention = 0.0;
     double tilt = 0.0;
+    std::string fetched;  // the state of the live data pull
     std::vector<StockRow> stocks;
     std::map<std::string, std::vector<Peer>> peers;
     std::vector<double> equity;
@@ -128,6 +129,12 @@ public:
     // One evolution generation. Safe to call from the HTTP thread.
     void step();
 
+    // Pull fresh daily bars from the free chart endpoint (no key, no signup),
+    // merge them into market/prices.csv and rebuild the cross-section. Keeps
+    // the cached file when the network is not reachable.
+    bool refresh();
+    std::string lastFetch() const;
+
     // A fresh read of the best genome against the bars.
     Snapshot snapshot();
 
@@ -147,6 +154,7 @@ private:
     void precompute();
     void learnRegimes();
     void evolveLoop();
+    void fetchLoop();
     void touchWeb(const Snapshot& s);
     void saveGenome() const;
     bool loadGenome();
@@ -154,6 +162,7 @@ private:
     Snapshot evaluate(const Genes& g, bool detail) const;
 
     mutable std::mutex mutex_;
+    mutable std::mutex data_mutex_;  // the bars and everything derived from them
     std::vector<std::string> dates_;
     std::vector<std::string> symbols_;      // tradeable stocks
     std::vector<std::string> etfs_;         // sector ETFs and SPY
@@ -183,7 +192,10 @@ private:
 
     bool loaded_ = false;
     std::atomic<bool> running_{false};
+    std::atomic<bool> fetching_{false};
+    std::string fetch_note_ = "cached bars";
     std::thread worker_;
+    std::thread fetcher_;
 };
 
 }  // namespace market

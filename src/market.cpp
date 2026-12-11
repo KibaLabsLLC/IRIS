@@ -31,6 +31,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <deque>
 #include <fstream>
 #include <iomanip>
@@ -203,6 +204,84 @@ void jnum(std::ostringstream& o, double v) {
     o << v;
 }
 
+// A small HTTPS GET through curl. The engine does not link a TLS stack, and
+// curl is on every Linux host that runs this build. No key, no signup.
+bool httpGet(const std::string& url, std::string& out) {
+#ifdef _WIN32
+    (void)url;
+    (void)out;
+    return false;
+#else
+    const std::string cmd =
+        "curl -sS -m 20 -H \"User-Agent: Mozilla/5.0\" \"" + url + "\" 2>/dev/null";
+    FILE* pipe = popen(cmd.c_str(), "r");
+    if (!pipe) return false;
+    char buf[4096];
+    std::size_t n = 0;
+    out.clear();
+    while ((n = std::fread(buf, 1, sizeof(buf), pipe)) > 0) out.append(buf, n);
+    const int rc = pclose(pipe);
+    return rc == 0 && !out.empty();
+#endif
+}
+
+// Read a JSON array of numbers. "null" becomes NaN and is skipped later.
+std::vector<double> jsonNumberArray(const std::string& body, const std::string& key) {
+    std::vector<double> v;
+    std::size_t p = body.find(key);
+    if (p == std::string::npos) return v;
+    p = body.find('[', p + key.size());
+    if (p == std::string::npos) return v;
+    ++p;
+    while (p < body.size() && body[p] != ']') {
+        const char c = body[p];
+        if (c == ',' || c == ' ' || c == '\n' || c == '\r' || c == '\t') { ++p; continue; }
+        if (body.compare(p, 4, "null") == 0) { v.push_back(std::nan("")); p += 4; continue; }
+        char* end = nullptr;
+        const double d = std::strtod(body.c_str() + p, &end);
+        if (end == body.c_str() + p) { ++p; continue; }
+        v.push_back(d);
+        p = (std::size_t)(end - body.c_str());
+    }
+    return v;
+}
+
+std::string isoDate(double stamp) {
+    const std::time_t t = (std::time_t)stamp;
+    std::tm tmv{};
+#ifdef _WIN32
+    gmtime_s(&tmv, &t);
+#else
+    gmtime_r(&t, &tmv);
+#endif
+    char b[16];
+    std::snprintf(b, sizeof(b), "%04d-%02d-%02d", tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday);
+    return b;
+}
+
+bool readBars(const std::string& path,
+              std::map<std::string, std::map<std::string, double>>& bars) {
+    std::ifstream in(path);
+    if (!in) return false;
+    std::string line;
+    std::getline(in, line);
+    while (std::getline(in, line)) {
+        if (line.size() < 8) continue;
+        const std::size_t a = line.find(',');
+        if (a == std::string::npos) continue;
+        const std::size_t b = line.find(',', a + 1);
+        if (b == std::string::npos) continue;
+        std::string sym = line.substr(0, a);
+        std::string date = line.substr(a + 1, b - a - 1);
+        while (!sym.empty() && (sym.back() == '\r' || sym.back() == ' ')) sym.pop_back();
+        while (!date.empty() && (date.back() == '\r' || date.back() == ' ')) date.pop_back();
+        double px = 0.0;
+        try { px = std::stod(line.substr(b + 1)); } catch (...) { continue; }
+        if (px > 0.0) bars[sym][date] = px;
+    }
+    return !bars.empty();
+}
+
 std::string jstr(const std::string& s) {
     std::ostringstream o;
     o << '"';
@@ -229,6 +308,7 @@ Engine::~Engine() { halt(); }
 void Engine::halt() {
     running_.store(false);
     if (worker_.joinable()) worker_.join();
+    if (fetcher_.joinable()) fetcher_.join();
 }
 
 void Engine::load(const std::string& path) {
@@ -464,6 +544,7 @@ void Engine::learnRegimes() {
 }
 
 Snapshot Engine::evaluate(const Genes& g, bool detail) const {
+    std::lock_guard<std::mutex> dlock(data_mutex_);
     Snapshot s;
     if (!loaded_ || first_day_ >= (int)dates_.size()) return s;
     s.ok = true;
@@ -832,6 +913,7 @@ void Engine::boot(const std::string& path) {
     touchWeb(s);
     running_.store(true);
     worker_ = std::thread(&Engine::evolveLoop, this);
+    fetcher_ = std::thread(&Engine::fetchLoop, this);
 }
 
 std::string Engine::brief() const {
@@ -951,6 +1033,118 @@ void Engine::step() {
     }
 }
 
+bool Engine::refresh() {
+    bool expected = false;
+    if (!fetching_.compare_exchange_strong(expected, true)) return false;
+    if (!loaded_) { fetching_.store(false); return false; }
+
+    // Every symbol the engine trades, plus the sector ETFs and SPY.
+    std::vector<std::string> list;
+    for (const auto& [sym, sector] : sectorTable()) {
+        (void)sector;
+        list.push_back(sym);
+    }
+    for (const char* etf : {"XLK", "XLY", "XLP", "XLF", "XLV", "XLE", "XLI", "SPY"})
+        list.push_back(etf);
+
+    std::map<std::string, std::map<std::string, double>> bars;
+    readBars("market/prices.csv", bars);
+
+    int got = 0, added = 0;
+    for (const std::string& sym : list) {
+        const std::string url = "https://query1.finance.yahoo.com/v8/finance/chart/" + sym +
+                                "?range=2y&interval=1d";
+        std::string body;
+        if (!httpGet(url, body)) continue;
+        const std::vector<double> stamps = jsonNumberArray(body, "\"timestamp\":");
+        const std::vector<double> closes = jsonNumberArray(body, "\"close\":");
+        if (stamps.size() != closes.size() || stamps.empty()) continue;
+        bool any = false;
+        for (std::size_t i = 0; i < closes.size(); ++i) {
+            if (!std::isfinite(closes[i]) || closes[i] <= 0.0) continue;
+            const std::string date = isoDate(stamps[i]);
+            auto it = bars[sym].find(date);
+            if (it == bars[sym].end()) ++added;
+            bars[sym][date] = closes[i];
+            any = true;
+        }
+        if (any) ++got;
+    }
+
+    if (got < 5) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        fetch_note_ = "cached bars · fetch failed";
+        fetching_.store(false);
+        return false;
+    }
+
+    const std::string tmp = "market/prices.tmp.csv";
+    {
+        std::ofstream out(tmp);
+        if (!out) {
+            fetching_.store(false);
+            return false;
+        }
+        out << "symbol,date,close\n";
+        for (const auto& [sym, series] : bars) {
+            for (const auto& [date, px] : series) {
+                if (px <= 0.0) continue;
+                out << sym << ',' << date << ',' << std::fixed << std::setprecision(4) << px << '\n';
+            }
+        }
+    }
+
+    bool ok = false;
+    {
+        std::lock_guard<std::mutex> dlock(data_mutex_);
+        std::rename("market/prices.csv", "market/prices.prev.csv");
+        std::rename(tmp.c_str(), "market/prices.csv");
+        loaded_ = false;
+        close_.clear();
+        ret_.clear();
+        days_.clear();
+        symbols_.clear();
+        etfs_.clear();
+        sector_of_.clear();
+        brain_.clear();
+        load("market/prices.csv");
+        if (loaded_) {
+            precompute();
+            learnRegimes();
+            ok = true;
+        } else {
+            std::rename("market/prices.prev.csv", "market/prices.csv");
+            load("market/prices.csv");
+        }
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        std::ostringstream o;
+        o << (ok ? "live" : "cached bars · rebuild failed") << " · " << got << " symbols · "
+          << added << " new bars";
+        fetch_note_ = o.str();
+    }
+    fetching_.store(false);
+    return ok;
+}
+
+std::string Engine::lastFetch() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return fetch_note_;
+}
+
+void Engine::fetchLoop() {
+    // Let the boot finish, then pull once and again every six hours.
+    for (int i = 0; i < 3 && running_.load(); ++i)
+        std::this_thread::sleep_for(std::chrono::seconds(10));
+    while (running_.load()) {
+        try { refresh(); } catch (...) {}
+        for (int i = 0; i < 4320 && running_.load(); ++i)
+            std::this_thread::sleep_for(std::chrono::seconds(5));
+    }
+}
+
 void Engine::saveGenome() const {
     // Called with mutex_ held.
     std::ofstream out("market/genome.txt");
@@ -1006,6 +1200,7 @@ Snapshot Engine::snapshot() {
     s.evo.genes = {best_.knn, best_.hmult, best_.k, best_.eta, best_.floor,
                    best_.cost, best_.horizon, best_.tilt};
     s.evo.log = log_;
+    s.fetched = fetch_note_;
     return s;
 }
 
@@ -1125,7 +1320,9 @@ std::string Engine::json() {
         }
         o << "]";
     }
-    o << "},\"note\":" << jstr(s.note) << "}";
+    o << "},\"source\":\"Yahoo chart · no key\""
+      << ",\"fetched\":" << jstr(s.fetched)
+      << ",\"note\":" << jstr(s.note) << "}";
     return o.str();
 }
 

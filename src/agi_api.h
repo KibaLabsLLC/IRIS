@@ -20,6 +20,7 @@ private:
     std::unique_ptr<WebServer> server_;
     
     HttpResponse handle_market(const HttpRequest& req);
+    HttpResponse handle_sync(const HttpRequest& req);
     HttpResponse handle_status(const HttpRequest& req);
     HttpResponse handle_consciousness(const HttpRequest& req);
     HttpResponse handle_thoughts(const HttpRequest& req);

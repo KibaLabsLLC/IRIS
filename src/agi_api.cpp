@@ -9,6 +9,7 @@ extern void ld(const std::string& filename);
 
 AGI_API::AGI_API(int port) : server_(std::make_unique<WebServer>(port)) {
     server_->register_route("GET", "/api/market", [this](const HttpRequest& req) { return handle_market(req); });
+    server_->register_route("POST", "/api/market/refresh", [this](const HttpRequest& req) { return handle_sync(req); });
     server_->register_route("POST", "/api/save", [this](const HttpRequest& req) { return handle_save(req); });
     server_->register_route("POST", "/api/load", [this](const HttpRequest& req) { return handle_load(req); });
     server_->register_route("GET", "/", [this](const HttpRequest& req) { return handle_ui(req); });
@@ -67,6 +68,24 @@ HttpResponse AGI_API::handle_market(const HttpRequest&) {
     return resp;
 }
 
+HttpResponse AGI_API::handle_sync(const HttpRequest&) {
+    HttpResponse resp;
+    resp.status_code = 200;
+    resp.headers["Content-Type"] = "application/json; charset=utf-8";
+    try {
+        auto& engine = iris::market::Engine::get();
+        if (!engine.ready()) engine.boot("market/prices.csv");
+        const bool ok = engine.refresh();
+        resp.body = std::string("{\"status\":\"") + (ok ? "refreshed" : "cached") +
+                     "\",\"source\":\"Yahoo chart · no key\",\"note\":\"" +
+                     json_escape(engine.lastFetch()) + "\"}";
+    } catch (const std::exception& e) {
+        resp.status_code = 500;
+        resp.body = "{\"status\":\"error\",\"message\":\"" + json_escape(e.what()) + "\"}";
+    }
+    return resp;
+}
+
 HttpResponse AGI_API::handle_save(const HttpRequest&) {
     HttpResponse resp;
     resp.status_code = 200;
@@ -118,6 +137,9 @@ h1{font-size:16px;font-weight:650;letter-spacing:.01em}
 @keyframes blink{0%,100%{opacity:.25}50%{opacity:1}}
 .btn{padding:6px 12px;background:#000;color:#fff;border:1px solid #000;border-radius:5px;font-size:12px;font-weight:600;cursor:pointer}
 .btn:hover{background:#1a1a1a}
+.btn.ghost{background:#fff;color:#000}
+.btn.ghost:hover{background:#f5f5f5}
+.btn:disabled{opacity:.45;cursor:default}
 .kpis{display:grid;grid-template-columns:repeat(4,1fr);border-bottom:1px solid #e0e0e0}
 .kpi{padding:12px 18px;border-right:1px solid #e0e0e0;display:flex;flex-direction:column;gap:2px}
 .kpi:last-child{border-right:none}
@@ -184,6 +206,7 @@ footer{border-top:1px solid #e0e0e0;padding:9px 18px;font-size:10px;color:#888;f
     <div class="pill" id="asof">—</div>
     <div class="pill" id="gen">GEN 0</div>
     <div class="live"><span class="dot"></span><span id="status">self-evolving</span></div>
+    <button class="btn ghost" onclick="sync()" id="syncbtn">Sync data</button>
     <button class="btn" onclick="pull(true)">Refresh</button>
   </div>
 </header>
@@ -244,6 +267,7 @@ footer{border-top:1px solid #e0e0e0;padding:9px 18px;font-size:10px;color:#888;f
 <footer>
   <span>u = R − βS · e = u − ΣλF · p = Φ(|g′|/√var) · target = drive demeaned, gross 1</span>
   <span>defaults H 5 · M 2 · k 0.3 · η 0.3 · floor 0.1 · KNN 8 · the genome evolves them · π resets every run</span>
+  <span id="src">Yahoo chart · no key</span>
 </footer>
 
 <script>
@@ -365,7 +389,22 @@ function chart() {
     (v[v.length - 1] >= 1 ? '+' : '') + ((v[v.length - 1] - 1) * 100).toFixed(2) + '%';
 }
 
-function render() { kpis(); rows(); peers(); selfPanel(); chart(); }
+function render() { kpis(); rows(); peers(); selfPanel(); chart(); $('src').textContent = D.source + ' · ' + D.fetched; }
+
+async function sync() {
+  if (busy) return;
+  busy = true;
+  $('syncbtn').disabled = true;
+  $('status').textContent = 'syncing';
+  try {
+    await fetch('/api/market/refresh', {method: 'POST'});
+    await pull(true);
+  } catch (e) {
+    $('status').textContent = 'offline';
+  }
+  $('syncbtn').disabled = false;
+  busy = false;
+}
 
 document.addEventListener('keydown', e => { if (e.key === 'r' && !e.metaKey && !e.ctrlKey) pull(true); });
 pull();

@@ -2,3 +2,5 @@ obj/
 output/
 corpus/
 market/genome.txt
+market/prices.prev.csv
+market/prices.tmp.csv
