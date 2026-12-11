@@ -49,6 +49,7 @@ MODULE_SRCS := $(SRC)iris_language.cpp \
                $(SRC)transformer_core.cpp \
                $(SRC)cognition_bridge.cpp \
                $(SRC)seed_book.cpp \
+               $(SRC)seed_modern.cpp \
                $(SRC)boot_animation.cpp
 
 SRCS := $(MAIN_SRC) $(MODULE_SRCS)
@@ -71,6 +72,7 @@ HEADERS := $(SRC)uac.h \
            $(SRC)transformer_core.h \
            $(SRC)cognition_bridge.h \
            $(SRC)seed_book.h \
+           $(SRC)seed_modern.h \
            $(SRC)boot_animation.h
 
 # Colors

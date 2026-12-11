@@ -139,12 +139,25 @@ question.
 
 ### The size of the lexicon
 
-The core seeds **15,362 words** at boot. That is about fifteen times the 1,011
-words it carried before. The new words come from **6,315 long sentences** of a
-public-domain book (Herman Melville, *Moby-Dick*, Project Gutenberg ebook 2701).
+The core seeds **15,350 words** at boot. That is about fifteen times the 1,011
+words it carried before. The words come from two corpora of long sentences:
+
+- **3,604 modern sentences** (76k words) from the opening text of the
+  most-read Wikipedia articles of several recent days, in
+  `src/seed_modern.cpp`,
+- **2,359 sentences** (53k words) from a public-domain book (Herman Melville,
+  *Moby-Dick*, Project Gutenberg ebook 2701), in `src/seed_book.cpp`.
+
 Each sentence teaches its words, the words beside them and the word that
-follows, so the words arrive with context and not as a bare list.
-`tools/make_seed_book.py` rebuilds `src/seed_book.cpp` from the text.
+follows, so the words arrive with context and not as a bare list. The modern
+corpus is read first, so today's words lead the counts and the older words
+only add size. Both corpora share one budget of distinct words: the modern
+corpus replaces old vocabulary instead of growing the lexicon. Sentences with
+old forms (`thee`, `hath`, `unto`) are dropped.
+
+`tools/fetch_modern_corpus.py` downloads the modern text.
+`tools/make_seed_book.py BOOK MODERN src` rebuilds both source files inside
+the shared budget.
 
 A library that size changes the cost of a turn, so the core works in one pass:
 

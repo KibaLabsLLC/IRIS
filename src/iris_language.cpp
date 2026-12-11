@@ -9,6 +9,7 @@
 #include "iris_language.h"
 
 #include "seed_book.h"
+#include "seed_modern.h"
 
 #include <algorithm>
 #include <cctype>
@@ -3256,9 +3257,10 @@ void Language::boot() {
     for (const char* line : SEED_TEXT) seedText(line);
     for (const char* line : SEED_TEXT_EXTRA) seedText(line);
 
-    // The long sentences of the seed book. Each one teaches its words, the
-    // words beside them and the word that follows, so the vocabulary grows on
-    // real context and not on a list.
+    // Two seed books of long sentences. The modern one comes first, so the
+    // words and the turns of phrase of today lead the counts. The book adds
+    // the size and the older words that the modern text does not hold.
+    for (std::size_t i = 0; i < SEED_MODERN_COUNT; ++i) seedText(SEED_MODERN[i]);
     for (std::size_t i = 0; i < SEED_BOOK_COUNT; ++i) seedText(SEED_BOOK[i]);
     seeding_ = false;
 
