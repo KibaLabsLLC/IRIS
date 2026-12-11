@@ -349,6 +349,12 @@ private:
     std::string   reasoning_summary_;
     bool          booted_ = false;
     bool          vectors_dirty_ = true;
+    // The first build grounds every word. After that only the words that just
+    // arrived are grounded again, so a turn does not re-read the whole
+    // dictionary.
+    bool          full_vectors_ = false;
+    bool          seeding_ = false;
+    std::vector<std::string> fresh_words_;
 };
 
 // Convenience: the one language system.

@@ -8,6 +8,8 @@
 // the place the sentence is heading for. See iris_language.h.
 #include "iris_language.h"
 
+#include "seed_book.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -138,7 +140,11 @@ enum class POS { OTHER, PRON, DET, ADJ, ADV, VERB, AUX, PREP, CONJ, WH, NOUN, IN
 
 const std::set<std::string>& pronounSet() {
     static const std::set<std::string> s = {
-        "i", "you", "we", "they", "he", "she", "it", "me", "us", "them", "him", "her"};
+        "i", "you", "we", "they", "he", "she", "it", "me", "us", "them", "him", "her",
+        // Older English pronouns. They came with the seed book and they are
+        // pronouns there too, so they never take a noun slot.
+        "thou", "thee", "thy", "thine", "ye", "thyself", "myself", "himself",
+        "herself", "itself", "ourselves", "themselves"};
     return s;
 }
 
@@ -157,13 +163,15 @@ const std::set<std::string>& prepositionSet() {
         "against", "without", "along", "around", "near", "behind", "beside",
         "across", "during", "toward", "towards", "than", "off", "onto", "upon",
         "up", "down", "out", "away", "back", "like", "despite", "within",
-        "until", "since", "beyond", "among", "except"};
+        "until", "since", "beyond", "among", "except", "unto", "amid", "amidst",
+        "ere", "betwixt", "athwart"};
     return s;
 }
 
 const std::set<std::string>& conjunctionSet() {
     static const std::set<std::string> s = {
-        "and", "but", "or", "so", "because", "if", "when", "while", "though", "although"};
+        "and", "but", "or", "so", "because", "if", "when", "while", "though",
+        "although", "as", "nor", "either", "unless", "whether", "than"};
     return s;
 }
 
@@ -177,7 +185,7 @@ const std::set<std::string>& auxiliarySet() {
     static const std::set<std::string> s = {
         "am", "is", "are", "was", "were", "be", "been", "being", "have", "has",
         "had", "do", "does", "did", "will", "would", "can", "could", "should",
-        "may", "might", "must", "shall"};
+        "may", "might", "must", "shall", "hath", "doth", "dost", "art", "wilt"};
     return s;
 }
 
@@ -206,7 +214,8 @@ const std::set<std::string>& adverbSet() {
         "enough", "already", "soon", "later", "today", "yesterday", "tomorrow",
         "really", "perhaps", "maybe", "often", "sometimes", "together", "slowly",
         "quietly", "gently", "carefully", "plainly", "honestly", "truly", "too",
-        "quite", "rather", "nearly", "hardly", "twice"};
+        "quite", "rather", "nearly", "hardly", "twice", "yet", "whence", "thence",
+        "hither", "thither", "anon"};
     return s;
 }
 
@@ -1204,7 +1213,9 @@ void Language::rehearse(const std::string& prompt, const std::string& reply,
             next2_[seq[i - 1] + " " + TURN][seq[i + 1]] += weight;
         }
     }
-    vectors_dirty_ = true;
+    // Rehearsal only moves the counts. The words are already grounded, and
+    // marking the lexicon dirty here would rebuild every vector of the
+    // library on the next reply.
 }
 
 SemVec Language::hashVector(const std::string& token) {
@@ -1280,6 +1291,9 @@ Word& Language::touch(const std::string& word, bool from_user) {
         Word fresh;
         fresh.text = word;
         fresh.sem = semanticFromSpelling(word);
+        // A word that arrives while the seed text is read comes with the
+        // system and is seeded again at the next boot, so it is not saved.
+        fresh.seed = seeding_;
         it = words_.emplace(word, fresh).first;
     }
     Word& w = it->second;
@@ -1409,6 +1423,13 @@ void Language::observe(const std::string& text, bool from_user) {
     }
 
     ends_[toks.back()] += 1.0;
+
+    // After the first build, only the words of this text need grounding again.
+    // The full dictionary is not re-read on every turn.
+    if (!seeding_) {
+        for (const std::string& t : toks) fresh_words_.push_back(t);
+        if (fresh_words_.size() > 6000) fresh_words_.clear();
+    }
     vectors_dirty_ = true;
 }
 
@@ -1537,13 +1558,18 @@ void Language::buildPlane() {
         return c;
     };
 
+    // The centred vectors are built once. Building them inside the power
+    // loop would copy the whole dictionary on every pass.
+    std::vector<SemVec> centred_words;
+    centred_words.reserve(words_.size());
+    for (const auto& kv : words_) centred_words.push_back(centred(kv.second.sem));
+
     auto power = [&](const SemVec& hint, const SemVec* against) {
         SemVec u = centred(hint);
         u = unit(u);
-        for (int it = 0; it < 40; ++it) {
+        for (int it = 0; it < 16; ++it) {
             SemVec next = zeroVec();
-            for (const auto& kv : words_) {
-                const SemVec c = centred(kv.second.sem);
+            for (const SemVec& c : centred_words) {
                 const double p = dot(c, u);
                 for (int d = 0; d < SEM_DIM; ++d) next[d] += p * c[d];
             }
@@ -1591,8 +1617,7 @@ void Language::placeWord(Word& w) {
 void Language::ensureVectors() {
     if (!vectors_dirty_) return;
 
-    for (auto& kv : words_) {
-        Word& w = kv.second;
+    auto groundOne = [this](Word& w) {
         SemVec v = contextVector(w);
         if (norm(v) < 1e-9) v = semanticFromSpelling(w.text);
 
@@ -1607,11 +1632,31 @@ void Language::ensureVectors() {
             }
         }
         w.sem = unit(v);
+    };
+
+    // The first build grounds every word. A later turn grounds only the words
+    // that just arrived: with a whole library in the lexicon, rebuilding every
+    // vector on every turn would stall the reply for many seconds.
+    if (full_vectors_ && !fresh_words_.empty() && fresh_words_.size() <= 6000) {
+        std::set<std::string> uniq(fresh_words_.begin(), fresh_words_.end());
+        fresh_words_.clear();
+        for (const std::string& t : uniq) {
+            auto it = words_.find(t);
+            if (it == words_.end()) continue;
+            groundOne(it->second);
+            placeWord(it->second);
+        }
+        vectors_dirty_ = false;
+        return;
     }
+
+    for (auto& kv : words_) groundOne(kv.second);
 
     buildPlane();
     for (auto& kv : words_) placeWord(kv.second);
 
+    fresh_words_.clear();
+    full_vectors_ = true;
     vectors_dirty_ = false;
 }
 
@@ -2476,12 +2521,11 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
             interjectionSet().count(w) != 0 || adverbSet().count(w) != 0)
             return false;
         const POS p = posOf(w);
-        if (p == POS::ADJ || p == POS::VERB) return doublesAs(w, POS::NOUN);
-        if (p == POS::OTHER) return false;
-        // A word that is neither a function word nor an inflected verb can
-        // fill a noun slot. The word classes in posOf() already keep the
-        // irregular verbs and the adjectives out.
-        return true;
+        if (p == POS::NOUN) return true;
+        // Every other class is barred from a noun slot, except the words that
+        // are known to do both jobs. An adverb that happens to end in -ly is
+        // an adverb, not a thing: "an exactly" is not a phrase.
+        return doublesAs(w, POS::NOUN);
     };
 
     auto baseForm = [&](const std::string& w) {
@@ -2638,6 +2682,18 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
         };
         std::vector<Opt> opts;
         std::set<std::string> seen;
+
+        // The total of the row for the word before this slot is read once, not
+        // once per candidate.
+        double after_total = 0.0;
+        const std::map<std::string, double>* after_row = nullptr;
+        if (!after.empty() && after != TURN) {
+            auto r = next1_.find(after);
+            if (r != next1_.end()) {
+                after_row = &r->second;
+                for (const auto& e : r->second) after_total += e.second;
+            }
+        }
         const Plane place{dot(target, plane_e1_), dot(target, plane_e2_)};
         const std::deque<std::string> window(sentence.begin(), sentence.end());
 
@@ -2659,21 +2715,59 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
             }
             if (want == POS::NOUN) {
                 if (!isNounWord(w)) return;
+                // A word the language has never seen behind an article is not
+                // one it can put an article in front of. Without this, a rare
+                // word from the seed book fills a noun slot and the sentence
+                // reads as broken. Words from this turn's input are exempt:
+                // the user has just brought them.
+                const bool brought =
+                    std::find(focus_.begin(), focus_.end(), w) != focus_.end();
+                if (!brought) {
+                    bool attested = false;
+                    for (const char* art : {"the", "a", "an"}) {
+                        auto row = next1_.find(art);
+                        if (row != next1_.end() && row->second.count(w) != 0) {
+                            attested = true;
+                            break;
+                        }
+                    }
+                    if (!attested) return;
+                }
             } else if (!canBe(w, want)) {
                 return;
             }
             auto it = words_.find(w);
             if (it == words_.end() || it->second.count == 0) return;
+            // A word the library used once is not yet a word the language can
+            // say. It stays in the lexicon and waits for more context. Words
+            // the user just brought are always allowed.
+            if (it->second.count < 2 &&
+                std::find(focus_.begin(), focus_.end(), w) == focus_.end())
+                return;
 
             Opt o;
             o.word = w;
             o.semantic = proximity(it->second.plane, place);
-            o.context = after.empty() || after == TURN ? 0.0 : colloc(after, w);
+            o.context = 0.0;
+            if (after_row != nullptr && after_total > 0.0) {
+                auto e = after_row->find(w);
+                if (e != after_row->end()) o.context = e->second / after_total;
+            }
+            o.preferred =
+                std::find(preferred.begin(), preferred.end(), w) != preferred.end();
+
+            // A whole library puts many words in reach. A word stays in the
+            // running unless it follows the last word, is wanted by the slot,
+            // sits near the aim, or is common enough to be a real part of the
+            // language. This is what keeps a reply at about a second.
+            if (!o.preferred && o.context <= 0.0 && o.semantic < 0.20 &&
+                it->second.count < 20)
+                return;
+
             o.assoc = std::min(1.0, associated(w) / 3.0);
             o.prior = std::min(1.0, std::log1p((double)it->second.count) / 6.0);
-            // The transformer's next-state prediction, with its semantic
-            // shape term, joins the choice.
-            o.trans = next_scorer_ ? next_scorer_(window, w) : 0.0;
+            // The transformer is asked about the best handful of candidates
+            // below, not about every word in the library.
             // A word that answers a part of the input still waiting for an
             // answer is preferred over one that does not.
             o.cover = openCoverage(w);
@@ -2683,8 +2777,6 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
                 std::find(field_.anchors.begin(), field_.anchors.end(), w) !=
                     field_.anchors.end())
                 o.cover = std::max(o.cover, clampd(field_.workspace, 0.0, 1.0));
-            o.preferred =
-                std::find(preferred.begin(), preferred.end(), w) != preferred.end();
             opts.push_back(std::move(o));
         };
         for (const std::string& w : preferred) consider(w);
@@ -2701,17 +2793,32 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
             max_context = std::max(max_context, o.context);
             max_cover = std::max(max_cover, o.cover);
         }
-        for (Opt& o : opts) {
+        // Integration decides how far the transformer may steer the choice,
+        // and goal pressure decides how strongly the words of the input are
+        // preferred.
+        const double trans_w = 0.06 + 0.16 * clampd(field_.phi, 0.0, 1.0);
+        const double pref_w = 0.08 + 0.08 * clampd(field_.goal, 0.0, 1.0);
+        auto baseScore = [&](const Opt& o) {
             const double cn = max_context > 0.0 ? o.context / max_context : 0.0;
             const double cv = max_cover > 0.0 ? o.cover / max_cover : 0.0;
-            // Integration decides how far the transformer may steer the
-            // choice, and goal pressure decides how strongly the words of the
-            // input are preferred.
-            const double trans_w = 0.06 + 0.16 * clampd(field_.phi, 0.0, 1.0);
-            const double pref_w = 0.08 + 0.08 * clampd(field_.goal, 0.0, 1.0);
-            o.score = 0.34 * cn + 0.20 * o.semantic + trans_w * o.trans +
-                      pref_w * (o.preferred ? 1.0 : 0.0) + 0.08 * o.assoc +
-                      0.06 * o.prior + 0.10 * cv;
+            return 0.34 * cn + 0.20 * o.semantic +
+                   pref_w * (o.preferred ? 1.0 : 0.0) + 0.08 * o.assoc +
+                   0.06 * o.prior + 0.10 * cv;
+        };
+
+        // The cheap score picks the handful the transformer is asked about.
+        // A whole library makes a forward pass per candidate too slow to
+        // answer in reasonable time.
+        for (Opt& o : opts) o.score = baseScore(o);
+        std::sort(opts.begin(), opts.end(),
+                  [](const Opt& a, const Opt& b) { return a.score > b.score; });
+        const std::size_t forwarded = std::min<std::size_t>(12, opts.size());
+        opts.resize(forwarded);
+        if (next_scorer_) {
+            for (Opt& o : opts) o.trans = next_scorer_(window, o.word);
+        }
+        for (Opt& o : opts) {
+            o.score = baseScore(o) + trans_w * o.trans;
             if (posOf(o.word) != want) o.score -= 0.06;
         }
 
@@ -2995,9 +3102,16 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
         for (const std::string& t : answer_targets)
             if (!answered[t] && t != subject && isNounWord(t) && used.count(t) == 0)
                 extra_subjects.emplace_back(t, false);
+        auto seenWithArticle = [&](const std::string& w) {
+            for (const char* art : {"the", "a", "an"}) {
+                auto row = next1_.find(art);
+                if (row != next1_.end() && row->second.count(w) != 0) return true;
+            }
+            return false;
+        };
         for (const std::string& a : field_.anchors) {
             if (a == subject || used.count(a) != 0 || !isNounWord(a)) continue;
-            if (colloc("the", a) <= 0.0 && colloc("a", a) <= 0.0) continue;
+            if (!seenWithArticle(a)) continue;
             bool seen = false;
             for (const auto& e : extra_subjects) seen = seen || e.first == a;
             if (seen) continue;
@@ -3135,11 +3249,18 @@ void Language::boot() {
     if (booted_) return;
     booted_ = true;
 
+    seeding_ = true;
     seedLexicon();
     for (const SeedTurn& turn : SEED_TURNS) seedDialogue(turn.prompt, turn.reply);
     for (const SeedTurn& turn : SEED_TURNS_EXTRA) seedDialogue(turn.prompt, turn.reply);
     for (const char* line : SEED_TEXT) seedText(line);
     for (const char* line : SEED_TEXT_EXTRA) seedText(line);
+
+    // The long sentences of the seed book. Each one teaches its words, the
+    // words beside them and the word that follows, so the vocabulary grows on
+    // real context and not on a list.
+    for (std::size_t i = 0; i < SEED_BOOK_COUNT; ++i) seedText(SEED_BOOK[i]);
+    seeding_ = false;
 
     ensureVectors();
     last_plan_ = "seeded " + std::to_string(words_.size()) + " words on a plane of " +
@@ -3165,9 +3286,22 @@ void Language::save(std::ostream& out) const {
     out << "IRIS2\n";
     out << std::setprecision(17);
 
-    out << "L " << words_.size() << "\n";
+    // The words that came with the system are seeded again at the next boot,
+    // so they are not written. Only what the user taught is kept, and the
+    // file stays the size of the conversation, not the size of the library.
+    auto keep = [this](const std::string& w) {
+        auto it = words_.find(w);
+        if (it == words_.end()) return true;
+        return !it->second.seed || it->second.from_user > 0;
+    };
+
+    std::size_t kept = 0;
+    for (const auto& kv : words_)
+        if (keep(kv.first)) ++kept;
+    out << "L " << kept << "\n";
     for (const auto& kv : words_) {
         const Word& w = kv.second;
+        if (!keep(kv.first)) continue;
         out << "W " << w.text << ' ' << w.count << ' ' << w.from_user << ' '
             << (w.seed ? 1 : 0) << ' ' << w.neighbours.size();
         for (const auto& e : w.neighbours)
@@ -3187,17 +3321,31 @@ void Language::save(std::ostream& out) const {
     out << "E " << ends_.size() << "\n";
     for (const auto& kv : ends_) out << "F " << kv.first << ' ' << kv.second << "\n";
 
-    out << "N1 " << next1_.size() << "\n";
+    std::size_t n1 = 0;
     for (const auto& row : next1_)
+        if (keep(row.first)) n1 += row.second.size();
+    out << "N1 " << n1 << "\n";
+    for (const auto& row : next1_) {
+        if (!keep(row.first)) continue;
         for (const auto& e : row.second)
             out << "B " << row.first << ' ' << e.first << ' ' << e.second << "\n";
+    }
 
-    out << "N2 " << next2_.size() << "\n";
+    std::size_t n2 = 0;
+    for (const auto& row : next2_) {
+        const std::size_t split = row.first.find(' ');
+        if (split == std::string::npos) continue;
+        if (!keep(row.first.substr(0, split))) continue;
+        if (!keep(row.first.substr(split + 1))) continue;
+        n2 += row.second.size();
+    }
+    out << "N2 " << n2 << "\n";
     for (const auto& row : next2_) {
         const std::size_t split = row.first.find(' ');
         if (split == std::string::npos) continue;
         const std::string a = row.first.substr(0, split);
         const std::string b = row.first.substr(split + 1);
+        if (!keep(a) || !keep(b)) continue;
         for (const auto& e : row.second)
             out << "C " << a << ' ' << b << ' ' << e.first << ' ' << e.second << "\n";
     }

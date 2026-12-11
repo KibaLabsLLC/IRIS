@@ -137,6 +137,25 @@ not deterministic. A short grammar gate removes the worst output (`the the`,
 of words is used once per sentence. Only the first sentence of a reply can be a
 question.
 
+### The size of the lexicon
+
+The core seeds **15,362 words** at boot. That is about fifteen times the 1,011
+words it carried before. The new words come from **6,315 long sentences** of a
+public-domain book (Herman Melville, *Moby-Dick*, Project Gutenberg ebook 2701).
+Each sentence teaches its words, the words beside them and the word that
+follows, so the words arrive with context and not as a bare list.
+`tools/make_seed_book.py` rebuilds `src/seed_book.cpp` from the text.
+
+A library that size changes the cost of a turn, so the core works in one pass:
+
+- the first build grounds every word, about five seconds, once per start,
+- a later turn grounds only the words that just arrived,
+- a word the book used once waits for more context before it can fill a slot,
+- the transformer is asked about the twelve best candidates for a slot, not
+  about every word,
+- only the words the user taught are written to `state.dat`; the seed words
+  come back at boot.
+
 ### Learning new words
 
 Every input is learned before it is answered:
