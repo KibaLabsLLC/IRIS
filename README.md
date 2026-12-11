@@ -19,11 +19,10 @@ chosen from meaning rather than from a fixed constructed vocabulary.
 ## The language core
 
 The language system lives in [`src/iris_language.h`](src/iris_language.h) and
-[`src/iris_language.cpp`](src/iris_language.cpp). It starts from a seed dialogue
-of about 360 exchanges across many subjects — work, study, science, feelings,
-music, small talk — so a subject has several examples to lean on instead of one
-generic sentence. It chooses each word from the meaning it is grounded to and the
-words that tend to follow the context.
+[`src/iris_language.cpp`](src/iris_language.cpp). It carries no stored reply and
+no seed dialogue: each word comes from the corpus, the brain and the self web.
+A word is chosen by the meaning it is grounded to and by the words that tend to
+follow the context.
 
 A reply opens on the subject of the prompt, and a second sentence is kept only
 when it stays on that subject.
@@ -102,9 +101,16 @@ there. If the subject is not in the candidate pool, it is placed into the pool
 from its own meaning and its own counts. Every other word still comes from the
 search, so the reply stays on the subject instead of circling it.
 
-A content word that sits far from the subject loses `0.12`, and a reply that
+A content word that sits far from the subject loses `0.30`, a content word
+that never met the subject in the corpus loses `0.18` more, and a reply that
 never comes near the subject loses `0.35` of its quality, so it is not the
 attempt that is kept.
+
+There are no stored replies and no courtesy table. The seed dialogue is gone,
+so no reply can fall back on a phrase such as "a word that keeps its place" or
+"I am glad to help": every word comes from the corpus, from the brain and from
+the web. Third glue word in a row loses `0.35`, and a path may end only after
+ten words, so a reply has to say something instead of trailing off.
 
 For each position the language ranks every word in reach with:
 
