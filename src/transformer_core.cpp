@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <iomanip>
 #include <sstream>
 
 namespace iris {
@@ -481,6 +482,51 @@ TransformerShape TransformerCore::shapeOf(const std::string& word) const {
 TransformerStats TransformerCore::stats() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return stats_;
+}
+
+void TransformerCore::save(std::ostream& out) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    out << "TRFV1\n";
+    out << stats_.learnSteps << '\n';
+    out << std::setprecision(17);
+    for (int r = 0; r < SEM_DIM; ++r) {
+        for (int c = 0; c < SEM_DIM; ++c) {
+            if (c) out << ' ';
+            out << out_head_.w[(std::size_t)r * SEM_DIM + (std::size_t)c];
+        }
+        out << '\n';
+    }
+    out << "TRF_END\n";
+}
+
+bool TransformerCore::load(std::istream& in) {
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    std::string line;
+    if (!std::getline(in, line) || line.rfind("TRFV1", 0) != 0) return false;
+
+    std::uint64_t steps = 0;
+    if (std::getline(in, line)) {
+        std::istringstream is(line);
+        is >> steps;
+    }
+
+    Mat32 loaded{};
+    int count = 0;
+    bool ended = false;
+    while (std::getline(in, line)) {
+        if (line == "TRF_END") { ended = true; break; }
+        std::istringstream is(line);
+        double value = 0.0;
+        while (count < MAT32 && (is >> value)) loaded.w[(std::size_t)count++] = value;
+    }
+
+    if (count != MAT32) return false;
+    out_head_ = loaded;
+    stats_.learnSteps = steps;
+    clearCache();
+    (void)ended;
+    return true;
 }
 
 }  // namespace iris

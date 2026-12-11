@@ -24,6 +24,7 @@
 #include <array>
 #include <cstdint>
 #include <deque>
+#include <iosfwd>
 #include <map>
 #include <mutex>
 #include <string>
@@ -90,6 +91,11 @@ public:
 
     TransformerShape shapeOf(const std::string& word) const;
     TransformerStats stats() const;
+
+    // The learned output head, kept in the state file so online learning
+    // survives a restart.
+    void save(std::ostream& out) const;
+    bool load(std::istream& in);
 
 private:
     static constexpr int MAT32 = SEM_DIM * SEM_DIM;

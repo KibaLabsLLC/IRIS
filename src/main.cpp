@@ -11136,6 +11136,11 @@ void sv(const string& f) {
     o << "IRIS_OBSERVER_BEGIN\n";
     iris::Observer::get().save(o);
     o << "IRIS_OBSERVER_END\n";
+
+    // ===== TRANSFORMER OUTPUT HEAD (online learning) =====
+    o << "IRIS_TRANSFORMER_BEGIN\n";
+    iris::TransformerCore::get().save(o);
+    o << "IRIS_TRANSFORMER_END\n";
     
     o.close();
     cout << "[Saved " << S.N.size() << " neurons, " 
@@ -11169,6 +11174,10 @@ void ld(const string& f) {
         }
         if(l == "IRIS_OBSERVER_BEGIN") {
             try { iris::Observer::get().load(i); } catch(...) {}
+            continue;
+        }
+        if(l == "IRIS_TRANSFORMER_BEGIN") {
+            try { iris::TransformerCore::get().load(i); } catch(...) {}
             continue;
         }
         

@@ -154,6 +154,9 @@ the transitions I.R.I.S. observes, on each reply and on each rehearsal.
 The language core calls the transformer for every word it considers, and the
 score enters the choice with a weight of `0.18`.
 
+The learned output head is saved in `state.dat` with the rest of the state and
+loaded at boot, so its online learning is not lost on a restart.
+
 ---
 
 ## The rest of the engine
