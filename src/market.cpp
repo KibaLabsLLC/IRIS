@@ -906,7 +906,6 @@ void Engine::boot(const std::string& path) {
     loadGenome();
     Snapshot s = evaluate(best_, true);
     bestScore_ = s.select;
-    generation_ = 0;
     log_.push_back("online: " + std::to_string(s.universe) + " stocks, " +
                    std::to_string(s.days) + " bars, test Sharpe " + std::to_string(s.sharpe));
     loaded_ = true;
@@ -1031,6 +1030,8 @@ void Engine::step() {
         if (log_.size() > 40) log_.erase(log_.begin());
         if (generation_ % 3 == 0) saveGenome();
     }
+    // The counter survives a restart too, so the page does not start at zero.
+    if (generation_ % 20 == 0) saveGenome();
 }
 
 bool Engine::refresh() {
@@ -1150,6 +1151,8 @@ void Engine::saveGenome() const {
     std::ofstream out("market/genome.txt");
     if (!out) return;
     out << "generation " << generation_ << "\n";
+    out << "trials " << trials_ << "\n";
+    out << "accepted " << accepted_ << "\n";
     out << "best " << bestScore_ << "\n";
     out << "knn " << best_.knn << "\n";
     out << "hmult " << best_.hmult << "\n";
@@ -1171,7 +1174,10 @@ bool Engine::loadGenome() {
     std::string key;
     double value = 0.0;
     while (in >> key >> value) {
-        if (key == "knn") best_.knn = value;
+        if (key == "generation" && value >= 0) generation_ = (std::uint64_t)value;
+        else if (key == "trials" && value >= 0) trials_ = (std::uint64_t)value;
+        else if (key == "accepted" && value >= 0) accepted_ = (std::uint64_t)value;
+        else if (key == "knn") best_.knn = value;
         else if (key == "hmult") best_.hmult = value;
         else if (key == "k") best_.k = value;
         else if (key == "eta") best_.eta = value;

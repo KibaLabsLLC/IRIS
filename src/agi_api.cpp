@@ -116,7 +116,19 @@ HttpResponse AGI_API::handle_ui(const HttpRequest&) {
     HttpResponse resp;
     resp.status_code = 200;
     resp.headers["Content-Type"] = "text/html; charset=utf-8";
-    resp.body = R"html(<!DOCTYPE html>
+
+    // The first read travels inside the page. The page shows real numbers
+    // even when its own fetch is slow or blocked, and the poll only updates
+    // them. Without this it sits at GEN 0 until the first fetch succeeds.
+    std::string boot = "null";
+    try {
+        auto& engine = iris::market::Engine::get();
+        if (engine.ready()) boot = engine.json();
+    } catch (...) {
+        boot = "null";
+    }
+
+    std::string page = R"html(<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -272,7 +284,7 @@ footer{border-top:1px solid #e0e0e0;padding:9px 18px;font-size:10px;color:#888;f
 
 <script>
 const $ = id => document.getElementById(id);
-let D = null, sel = null, busy = false;
+let D = /*BOOT*/null, sel = null, busy = false;
 
 const ok = x => typeof x === 'number' && isFinite(x);
 const num = (x, n = 2) => ok(x) ? Number(x).toFixed(n) : '—';
@@ -292,7 +304,7 @@ async function pull(manual) {
     $('status').textContent = 'self-evolving';
     render();
   } catch (e) {
-    $('status').textContent = 'offline';
+    $('status').textContent = D ? 'cached snapshot' : 'offline';
     if (!D) $('note').textContent = String(e.message || e);
   }
   busy = false;
@@ -398,19 +410,25 @@ async function sync() {
   $('status').textContent = 'syncing';
   try {
     await fetch('/api/market/refresh', {method: 'POST'});
-    await pull(true);
   } catch (e) {
     $('status').textContent = 'offline';
   }
-  $('syncbtn').disabled = false;
   busy = false;
+  $('syncbtn').disabled = false;
+  await pull(true);
 }
 
 document.addEventListener('keydown', e => { if (e.key === 'r' && !e.metaKey && !e.ctrlKey) pull(true); });
+if (D && D.ok) { sel = D.stocks.length ? D.stocks[0].symbol : null; render(); $('status').textContent = 'live'; }
 pull();
 setInterval(pull, 6000);
 </script>
 </body>
 </html>)html";
+
+    const std::string token = "/*BOOT*/null";
+    const std::size_t at = page.find(token);
+    if (at != std::string::npos) page.replace(at, token.size(), boot);
+    resp.body = page;
     return resp;
 }
