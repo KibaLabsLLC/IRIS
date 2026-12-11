@@ -24,7 +24,7 @@ namespace corpus {
 // sentences, modern text first. At most max_tokens words are returned.
 std::vector<std::vector<std::string>> trainingSentences(
     const std::function<void(const std::string&)>& log,
-    std::size_t max_tokens = 110000);
+    std::size_t max_tokens = 220000);
 
 }  // namespace corpus
 }  // namespace iris

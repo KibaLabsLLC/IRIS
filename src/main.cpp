@@ -14344,7 +14344,7 @@ int main(){
             // reply, so its nodes start from real text.
             const auto training = iris::corpus::trainingSentences(
                 [](const std::string& line) { boot_ok(line.c_str()); });
-            iris::HyperBrain::get().boot(iris::language(), training, 4,
+            iris::HyperBrain::get().boot(iris::language(), training, 6,
                 [](const std::string& line) { boot_ok(line.c_str()); });
             // Every word choice reads the next state of the graph.
             iris::language().setTokenScorer([](const std::deque<std::string>& context,

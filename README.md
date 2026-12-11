@@ -215,9 +215,12 @@ no transformer in the reply path.
   its parent and to the three nearest nodes, and it trains on the recent text
   before it is used. The graph stops at 256 nodes.
 - **Deep training at boot.** Both corpora are downloaded once into `corpus/`
-  (the book and the modern text) and read as long sentences. The graph runs
-  each sentence word by word, carries its state forward and trains every
-  position against the word that follows. Four epochs, up to 120 seconds.
+  (the book and the modern text) and read as long sentences, up to 220,000
+  words. The graph runs each sentence word by word, carries its state forward
+  and trains every position against the word that follows. Six epochs, up to
+  180,000 positions each, with a ceiling of 75 seconds. On this machine that
+  is 1.03 million positions in 48 seconds, and a boot of about 54 seconds
+  with the corpora already on disk.
 - **Geometry, not attention.** The language core scores a candidate by how
   near it sits to the aim on the plane and in the projected space. The brain
   adds its prediction through the same 16-wide projection.

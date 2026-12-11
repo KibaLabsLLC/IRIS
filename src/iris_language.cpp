@@ -1795,7 +1795,7 @@ std::vector<Candidate> Language::rank(const std::deque<std::string>& context,
         } else {
             // What follows the last word carries the most: a word that has
             // never followed it needs a very close meaning to be used.
-            c.score = 0.50 * pn + 0.20 * c.semantic + 0.06 * c.cosine +
+            c.score = 0.46 * pn + 0.26 * c.semantic + 0.06 * c.cosine +
                       0.10 * tf + 0.05 * pr;
         }
 
@@ -2226,7 +2226,16 @@ Language::Attempt Language::generate(const std::deque<std::string>& open_context
                     if (answered.count(t) != 0) continue;
                     p.cover = std::max(p.cover, answers(c.word, t));
                 }
-                p.score = c.score + 0.32 * p.cover;
+                // A word of the prompt is on the subject by definition, and
+                // a word that answers a target still open is worth more.
+                p.score = c.score + 0.55 * p.cover;
+                if (std::find(answer_source.begin(), answer_source.end(), c.word) !=
+                    answer_source.end())
+                    p.score += 0.08;
+                if (total < 3 &&
+                    std::find(answer_source.begin(), answer_source.end(), c.word) !=
+                        answer_source.end())
+                    p.score += 0.06;
                 // A word that never followed the last one is a guess. It is
                 // allowed for the opening, but inside a sentence it has to
                 // beat a word that does follow.
