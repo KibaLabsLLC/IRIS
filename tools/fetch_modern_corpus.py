@@ -36,25 +36,6 @@ def get(params):
     raise RuntimeError("unreachable")
 
 
-def titles_for(day):
-    out, cont = [], {}
-    while len(out) < 500:
-        p = {"action": "query", "format": "json", "list": "mostviewed",
-             "pvimlimit": "500"}
-        if cont:
-            p.update(cont)
-        try:
-            d = get(p)
-        except Exception:
-            break
-        for item in d.get("query", {}).get("mostviewed", []):
-            out.append(item["title"])
-        if "continue" not in d:
-            break
-        cont = d["continue"]
-    return out
-
-
 def main() -> None:
     # A title seen on several days and high in the list is the most useful
     # sample of current English, so the text starts with those articles.
