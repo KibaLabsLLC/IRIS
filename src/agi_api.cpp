@@ -2,6 +2,7 @@
 #include "module_integration.h"
 #include "introspection.h"
 #include "transformer_core.h"
+#include "cognition_bridge.h"
 #include <sstream>
 #include <iomanip>
 
@@ -117,12 +118,29 @@ HttpResponse AGI_API::handle_chat(const HttpRequest& req) {
         std::string sanitized = sanitize_output(raw_response);
         
         const iris::TransformerStats ts = iris::TransformerCore::get().stats();
+        const iris::CognitiveField fld = iris::cognition::read();
+        const iris::ReplyEffect eff = iris::language().lastEffect();
         std::ostringstream oss;
         oss << "{\"status\":\"ok\",\"response\":\"" << json_escape(sanitized)
             << "\",\"self\":\"" << json_escape(iris::Observer::get().stateReport())
             << "\",\"reason\":\"" << json_escape(iris::language().lastReasoningSummary())
             << "\",\"plan\":\"" << json_escape(iris::language().lastPlan())
-            << "\",\"transformer\":{\"hidden_layers\":"
+            << "\",\"field\":{\"valid\":" << (fld.valid ? "true" : "false")
+            << ",\"valence\":" << fld.valence << ",\"arousal\":" << fld.arousal
+            << ",\"phi\":" << fld.phi << ",\"attention\":" << fld.attention
+            << ",\"workspace\":" << fld.workspace << ",\"qualia\":" << fld.qualia
+            << ",\"certainty\":" << fld.certainty << ",\"goal\":" << fld.goal
+            << ",\"trust\":" << fld.trust << ",\"memory\":" << fld.memory
+            << ",\"prediction_error\":" << fld.prediction_error
+            << ",\"curiosity\":" << fld.curiosity
+            << ",\"dominance\":" << fld.dominance
+            << ",\"anchors\":" << fld.anchors.size() << "}"
+            << ",\"effect\":{\"quality\":" << eff.quality
+            << ",\"coverage\":" << eff.coverage << ",\"flow\":" << eff.flow
+            << ",\"temperature\":" << eff.temperature
+            << ",\"attempts\":" << eff.attempts
+            << ",\"words\":" << eff.words.size() << "}"
+            << ",\"transformer\":{\"hidden_layers\":"
             << iris::TransformerCore::HIDDEN_LAYERS
             << ",\"dense_layers\":" << iris::TransformerCore::DENSE_ACTIVATION_LAYERS
             << ",\"swiglu_layers\":" << iris::TransformerCore::SWIGLU_LAYERS

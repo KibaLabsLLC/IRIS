@@ -14,6 +14,7 @@
 #include "iris_language.h"
 #include "introspection.h"
 #include "transformer_core.h"
+#include "cognition_bridge.h"
 #include "boot_animation.h"
 #include "uac.h"
 #include "state.h"
@@ -9913,6 +9914,16 @@ string generateResponse(const string& input) {
         if(S.internal_thoughts.size() > 10) S.internal_thoughts.erase(S.internal_thoughts.begin());
     } catch(...) {}
 
+    // The whole substrate is read into the language before it answers: the
+    // global workspace, qualia, goals, the self-model and the drives all take
+    // part in every word that follows.
+    try {
+        const iris::CognitiveField field = iris::cognition::read();
+        iris::language().setCognitiveField(field);
+        iris::TransformerCore::get().setCognition(field.phi, field.valence, field.trust,
+                                                  field.prediction_error);
+    } catch(...) {}
+
     // The language core reads the text, grounds its words and answers.
     iris::Percept percept;
     percept.valence   = S.current_valence;
@@ -9933,6 +9944,9 @@ string generateResponse(const string& input) {
         try { reply = iris::language().speak(percept); } catch(...) {}
     }
 
+    // The reply is written back into the substrate it came from.
+    try { iris::cognition::commit(iris::language().lastEffect()); } catch(...) {}
+
     // Remember the exchange.
     ConversationTurn turn;
     turn.user_input        = input;
@@ -9946,6 +9960,13 @@ string generateResponse(const string& input) {
         conversation_history.pop_front();
 
     for(const string& w : turn.user_tokens) {
+        sentence_context_window.push_back(w);
+        if((int)sentence_context_window.size() > CONTEXT_WINDOW_SIZE)
+            sentence_context_window.pop_front();
+    }
+    // The reply enters the same window, so the sensory field and the next
+    // prompt read what was said, not only what was asked.
+    for(const string& w : iris::Language::tokenize(reply)) {
         sentence_context_window.push_back(w);
         if((int)sentence_context_window.size() > CONTEXT_WINDOW_SIZE)
             sentence_context_window.pop_front();
@@ -14483,6 +14504,12 @@ int main(){
                             S.attention_focus, last_p, last_r,
                             iris::language().lexiconSize(), iris::language().learnedWordCount());
                         iris::Observer::get().feedBack(iris::language());
+                    } catch(...) {}
+                    try {
+                        const iris::CognitiveField field = iris::cognition::read();
+                        iris::language().setCognitiveField(field);
+                        iris::TransformerCore::get().setCognition(field.phi, field.valence,
+                                                                  field.trust, field.prediction_error);
                     } catch(...) {}
                     try { iris::MemoryLoop::get().tick(); } catch(...) {}
                 }

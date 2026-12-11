@@ -1157,6 +1157,11 @@ void Language::setNextScorer(NextScorer g) {
     next_scorer_ = std::move(g);
 }
 
+void Language::setCognitiveField(const CognitiveField& field) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    field_ = field;
+}
+
 void Language::rehearse(const std::string& prompt, const std::string& reply,
                         double weight) {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
@@ -1800,7 +1805,9 @@ std::vector<Candidate> Language::rank(const std::deque<std::string>& context,
 
         // The transformer adds its prediction, which is scored on semantic
         // meaning and on semantic shape.
-        if (next_scorer_) c.score += 0.10 * next_scorer_(context, c.word);
+                    if (next_scorer_)
+                c.score += (0.06 + 0.10 * clampd(field_.phi, 0.0, 1.0)) *
+                           next_scorer_(context, c.word);
     }
 
     std::vector<Candidate> ranked;
@@ -1984,8 +1991,14 @@ std::string Language::respond(const std::string& input, const Percept& percept) 
     } else {
         aim = semanticFromSpelling(trimmed);
     }
+    // The substrate sets how much of the aim is the felt state and how much
+    // is the words themselves. A strong experience and high integration pull
+    // the aim towards feeling; a flat state leaves it on the subject.
     const SemVec state = stateVector(percept);
-    for (int d = 0; d < SEM_DIM; ++d) aim[d] = 0.74 * aim[d] + 0.26 * state[d];
+    const double state_mix =
+        clampd(0.18 + 0.30 * field_.qualia + 0.15 * field_.phi, 0.15, 0.55);
+    for (int d = 0; d < SEM_DIM; ++d)
+        aim[d] = (1.0 - state_mix) * aim[d] + state_mix * state[d];
     aim = unit(aim);
 
     // Memory is a grounding point: the place of the nearest remembered
@@ -1996,8 +2009,10 @@ std::string Language::respond(const std::string& input, const Percept& percept) 
         SemVec remembered{};
         std::vector<std::string> anchors;
         if (memory_(in_words, remembered, anchors)) {
+            // Memory pulls harder when memory is actually loaded.
+            const double memory_mix = clampd(0.06 + 0.26 * field_.memory, 0.06, 0.32);
             for (int d = 0; d < SEM_DIM; ++d)
-                aim[d] = 0.84 * aim[d] + 0.16 * remembered[d];
+                aim[d] = (1.0 - memory_mix) * aim[d] + memory_mix * remembered[d];
             aim = unit(aim);
             memory_anchors = anchors;
             grounding_plan = "grounded on " + std::to_string(anchors.size()) +
@@ -2005,19 +2020,50 @@ std::string Language::respond(const std::string& input, const Percept& percept) 
         }
     }
 
-    // The observer's read of the system state also pulls the aim.
+    // The observer's read of the system state also pulls the aim. Trust sets
+    // how far it may pull.
     if (self_.valid) {
+        const double self_mix = clampd(0.05 + 0.12 * field_.trust, 0.04, 0.18);
         for (int d = 0; d < SEM_DIM; ++d)
-            aim[d] = 0.88 * aim[d] + 0.12 * self_.bias[d];
+            aim[d] = (1.0 - self_mix) * aim[d] + self_mix * self_.bias[d];
         aim = unit(aim);
         if (!grounding_plan.empty()) grounding_plan += "; ";
         grounding_plan += "self bias from the observer";
     }
 
-    // Compose a few times and keep the one that reads best.
-    int target_len = 12 + (int)std::lround(8.0 * clampd(percept.phi, 0.0, 1.0) +
-                                           6.0 * std::fabs(clampd(percept.valence, -1.0, 1.0)));
-    target_len = std::max(10, std::min(26, target_len));
+    // The tokens the global workspace is holding right now pull the aim too.
+    // This is the path from current thought to the next sentence.
+    if (!field_.anchors.empty()) {
+        SemVec active = zeroVec();
+        double n = 0.0;
+        for (const std::string& a : field_.anchors) {
+            auto it = words_.find(a);
+            if (it == words_.end()) continue;
+            for (int d = 0; d < SEM_DIM; ++d) active[d] += it->second.sem[d];
+            n += 1.0;
+        }
+        if (n > 0.0) {
+            active = unit(active);
+            const double work_mix =
+                clampd(0.04 + 0.14 * field_.workspace, 0.04, 0.18);
+            for (int d = 0; d < SEM_DIM; ++d)
+                aim[d] = (1.0 - work_mix) * aim[d] + work_mix * active[d];
+            aim = unit(aim);
+            if (!grounding_plan.empty()) grounding_plan += "; ";
+            grounding_plan += "workspace pull";
+        }
+    }
+
+    // The plan length comes from the substrate: integration and feeling add
+    // words, an open goal adds words, a strong experience adds words, and
+    // doubt takes them away.
+    int target_len = 10 + (int)std::lround(
+        6.0 * clampd(percept.phi, 0.0, 1.0) +
+        5.0 * std::fabs(clampd(percept.valence, -1.0, 1.0)) +
+        5.0 * clampd(field_.goal, 0.0, 1.0) +
+        4.0 * clampd(field_.qualia, 0.0, 1.0) -
+        4.0 * (1.0 - clampd(field_.certainty, 0.0, 1.0)));
+    target_len = std::max(8, std::min(28, target_len));
 
     focus_ = in_words;
     answer_words_ = in_words;
@@ -2029,8 +2075,17 @@ std::string Language::respond(const std::string& input, const Percept& percept) 
             if (std::find(focus_.begin(), focus_.end(), a) == focus_.end())
                 focus_.push_back(a);
     }
+    for (const std::string& a : field_.anchors)
+        if (std::find(focus_.begin(), focus_.end(), a) == focus_.end())
+            focus_.push_back(a);
+
+    // Integration buys attempts, and so does surprise and curiosity. A flat
+    // state tries fewer ways to say the same thing.
+    const int attempts = std::min(6, 3 + (field_.phi > 0.55 ? 1 : 0) +
+                                         (field_.prediction_error > 0.35 ? 1 : 0) +
+                                         (field_.curiosity > 0.70 ? 1 : 0));
     Attempt best;
-    for (int attempt = 0; attempt < 5; ++attempt) {
+    for (int attempt = 0; attempt < attempts; ++attempt) {
         Attempt a = composeFluent(open_context, aim, target_len, percept);
         if (best.sentences.empty() || a.quality > best.quality) best = std::move(a);
     }
@@ -2051,10 +2106,25 @@ std::string Language::respond(const std::string& input, const Percept& percept) 
         std::ostringstream summary;
         summary << "kept the attempt that reads best (quality "
                 << std::fixed << std::setprecision(3) << best.quality
-                << " of 5): " << token_reasoning_.size() << " tokens in "
+                << " of " << attempts << "): " << token_reasoning_.size() << " tokens in "
                 << best.sentences.size() << " sentence(s)";
         reasoning_summary_ = summary.str();
     }
+
+    // What the reply did is reported to the host, which writes it back into
+    // the substrate: workspace, qualia, goals, mood, world model, self-model.
+    effect_ = ReplyEffect{};
+    effect_.prompt = trimmed;
+    effect_.reply = reply;
+    effect_.words = tokenize(reply);
+    effect_.prompt_words = in_words;
+    effect_.quality = best.quality;
+    effect_.coverage = best.coverage;
+    effect_.flow = best.flow;
+    effect_.temperature = best.temperature;
+    effect_.valence = percept.valence;
+    effect_.attempts = attempts;
+    effect_.valid = true;
 
     // The exchange is linked for the next prompt, but I.R.I.S. does not learn
     // its own wording: a model that echoes itself only ever says one thing.
@@ -2354,8 +2424,16 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
                                           const Percept& percept) {
     Attempt out;
     const Plane aim_place{dot(aim, plane_e1_), dot(aim, plane_e2_)};
-    const double temp = (0.30 + 0.35 * clampd(percept.arousal, 0.0, 1.0)) *
-                        (self_.valid ? clampd(self_.temperature, 0.6, 1.4) : 1.0);
+    // Sampling follows the substrate: energy, curiosity and doubt widen the
+    // choice, and integration narrows it, because a whole state already knows
+    // what it means.
+    const double temp = clampd(
+        clampd(0.20 + 0.28 * clampd(percept.arousal, 0.0, 1.0) +
+               0.14 * clampd(field_.curiosity, 0.0, 1.0) +
+               0.16 * (1.0 - clampd(field_.certainty, 0.0, 1.0)) -
+               0.12 * clampd(field_.phi, 0.0, 1.0), 0.16, 0.85) *
+            (self_.valid ? clampd(self_.temperature, 0.6, 1.4) : 1.0),
+        0.18, 1.10);
     target_len = std::max(9, std::min(26, target_len));
 
     std::set<std::string> used;
@@ -2461,7 +2539,12 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
             answer_targets.end())
             answer_targets.push_back(w);
     }
-    if (answer_targets.size() > 8) answer_targets.resize(8);
+    // How many words of the input the reply chases comes from attention and
+    // from how much the workspace is holding.
+    const int target_cap = std::max(4, std::min(8,
+        4 + (int)std::lround(2.0 * clampd(field_.attention, 0.0, 1.0) +
+                             2.0 * clampd(field_.workspace, 0.0, 1.0))));
+    if ((int)answer_targets.size() > target_cap) answer_targets.resize((std::size_t)target_cap);
 
     std::map<std::string, bool> answered;
     for (const std::string& t : answer_targets) answered[t] = false;
@@ -2591,6 +2674,12 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
             // A word that answers a part of the input still waiting for an
             // answer is preferred over one that does not.
             o.cover = openCoverage(w);
+            // A word that is already on the global workspace is live in the
+            // system's current thought, so it can stand in for an open target.
+            if (!field_.anchors.empty() &&
+                std::find(field_.anchors.begin(), field_.anchors.end(), w) !=
+                    field_.anchors.end())
+                o.cover = std::max(o.cover, clampd(field_.workspace, 0.0, 1.0));
             o.preferred =
                 std::find(preferred.begin(), preferred.end(), w) != preferred.end();
             opts.push_back(std::move(o));
@@ -2612,8 +2701,13 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
         for (Opt& o : opts) {
             const double cn = max_context > 0.0 ? o.context / max_context : 0.0;
             const double cv = max_cover > 0.0 ? o.cover / max_cover : 0.0;
-            o.score = 0.34 * cn + 0.20 * o.semantic + 0.10 * o.trans +
-                      0.12 * (o.preferred ? 1.0 : 0.0) + 0.08 * o.assoc +
+            // Integration decides how far the transformer may steer the
+            // choice, and goal pressure decides how strongly the words of the
+            // input are preferred.
+            const double trans_w = 0.06 + 0.16 * clampd(field_.phi, 0.0, 1.0);
+            const double pref_w = 0.08 + 0.08 * clampd(field_.goal, 0.0, 1.0);
+            o.score = 0.34 * cn + 0.20 * o.semantic + trans_w * o.trans +
+                      pref_w * (o.preferred ? 1.0 : 0.0) + 0.08 * o.assoc +
                       0.06 * o.prior + 0.10 * cv;
             if (posOf(o.word) != want) o.score -= 0.06;
         }
@@ -2962,6 +3056,9 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
     out.sentences = sentences;
     out.token_steps = steps;
     out.quality = quality;
+    out.coverage = coverage;
+    out.flow = flow;
+    out.temperature = temp;
     {
         std::ostringstream plan;
         plan << "planned " << sentences.size() << " sentence(s), " << words_count
@@ -2985,6 +3082,15 @@ std::string Language::speak(const Percept& percept) {
     sentence_reasoning_ = best.sentence_steps;
     reasoning_summary_ = "spoke from the state alone, with no prompt to answer";
     last_reply_ = realize(best.sentences);
+    effect_ = ReplyEffect{};
+    effect_.reply = last_reply_;
+    effect_.words = tokenize(last_reply_);
+    effect_.quality = best.quality;
+    effect_.coverage = best.coverage;
+    effect_.flow = best.flow;
+    effect_.temperature = best.temperature;
+    effect_.valence = percept.valence;
+    effect_.valid = true;
     return last_reply_;
 }
 

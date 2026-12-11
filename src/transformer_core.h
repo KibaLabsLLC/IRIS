@@ -109,6 +109,10 @@ public:
     TransformerShape shapeOf(const std::string& word) const;
     TransformerStats stats() const;
 
+    // The cognitive substrate sets how much meaning and shape count in a
+    // score, and how fast the output head learns from what it said.
+    void setCognition(double phi, double valence, double trust, double surprise);
+
     // The learned output head, kept in the state file so online learning
     // survives a restart.
     void save(std::ostream& out) const;
@@ -169,6 +173,11 @@ private:
     MatProj out_head_;
 
     mutable std::mutex mutex_;
+    // The last read of the substrate, held as gains for scoring and learning.
+    double cog_phi_ = 0.5;
+    double cog_valence_ = 0.0;
+    double cog_trust_ = 0.5;
+    double cog_surprise_ = 0.0;
     std::map<std::string, Forward> cache_;
     mutable TransformerStats stats_;
 };

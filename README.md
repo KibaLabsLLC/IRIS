@@ -217,6 +217,44 @@ for a word through the semantic embedding, when one exists.
 
 ---
 
+## The cognitive substrate in every pathway
+
+[`src/cognition_bridge.{h,cpp}`](src/cognition_bridge.h) reads the live substrate
+into one `CognitiveField` before a reply, and writes the reply back after it. The
+field holds `valence`, `arousal`, `phi`, `attention`, `workspace`, `qualia`,
+`certainty`, `goal`, `trust`, `memory`, `prediction_error`, `curiosity`,
+`dominance`, and the anchors that working memory is holding.
+
+| pathway | reads from the field |
+|---|---|
+| aim of the sentence | workspace anchors, qualia, phi, memory, trust |
+| plan length | phi, valence, goal, qualia, certainty |
+| number of attempts | phi, prediction error, curiosity |
+| sampling temperature | arousal, curiosity, certainty, phi, observer temperature |
+| how many input words it chases | attention, workspace |
+| word choice | goal (input words), phi (transformer weight), workspace (anchors) |
+| transformer attention | phi gain on meaning and on shape |
+| transformer score | phi and valence weights on meaning, shape and fit |
+| output-head learning rate | trust, surprise, phi |
+| memory grounding | memory |
+
+After the reply, `commit` writes the effect back:
+
+- the reply words enter working memory, and the older ones fade,
+- the reply becomes a quale in the conscious buffer,
+- feeling moves by the quality of the answer,
+- the world model learns which words carry the exchange, and its prediction
+  error falls when the reply flowed,
+- an open goal that shares a word with the prompt moves forward,
+- the self-model records what it said and re-calibrates,
+- the reward, curiosity and intrinsic drive follow,
+- the words of the reply enter the sensory window that the field reads.
+
+The API returns `field` and `effect` with every reply, so the substrate is
+visible on each turn.
+
+---
+
 ## Self-observation, memory and active training
 
 [`src/introspection.{h,cpp}`](src/introspection.h) holds three loops that run

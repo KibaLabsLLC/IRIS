@@ -360,9 +360,11 @@ ModelVec TransformerCore::attention(const ModelVec& state,
             double score = 0.0;
             for (int d = 0; d < HEAD_DIM; ++d) score += q[(std::size_t)d] * k[(std::size_t)d];
             score /= std::sqrt((double)HEAD_DIM);
-            // Semantic geometry and semantic shape both join the attention.
-            score += 0.35 * std::max(0.0, dotModel(tokens[t].model, state));
-            score += 0.25 * shapeSim(tokens[t].shape, state_shape);
+            // Semantic geometry and semantic shape both join the attention,
+            // with the gain the cognitive substrate set.
+            score += (0.20 + 0.30 * cog_phi_) *
+                     std::max(0.0, dotModel(tokens[t].model, state));
+            score += (0.18 + 0.14 * cog_phi_) * shapeSim(tokens[t].shape, state_shape);
             scores[t] = score;
             best = std::max(best, score);
             for (int d = 0; d < HEAD_DIM; ++d)
@@ -540,7 +542,12 @@ double TransformerCore::score(const std::deque<std::string>& context,
     }
     const double align = std::max(0.0, dotSem(unitize(v), unitize(centre)));
 
-    const double raw = 0.50 * meaning + 0.30 * shape + 0.20 * align;
+    // A more integrated state reads meaning harder and lets shape count a
+    // little less, so a coherent state holds its subject.
+    const double meaning_w = 0.36 + 0.24 * cog_phi_;
+    const double shape_w = 0.30 - 0.05 * std::fabs(cog_valence_);
+    const double raw = meaning_w * meaning + shape_w * shape +
+                       (1.0 - meaning_w - shape_w) * align;
     return clampd(0.5 + 0.5 * std::tanh(2.2 * (raw - 0.33)), 0.0, 1.0);
 }
 
@@ -567,7 +574,9 @@ void TransformerCore::learn(const std::vector<std::string>& context,
     for (double v : f.state) denom += v * v;
     denom += 1e-6;
 
-    const double rate = 0.015;
+    // A trusted, integrated self learns faster from what it said; a surprised
+    // one corrects harder still.
+    const double rate = 0.008 + 0.008 * cog_trust_ + 0.010 * cog_surprise_ + 0.004 * cog_phi_;
     for (int r = 0; r < SEM_DIM; ++r) {
         const double error = target[(std::size_t)r] - prediction[(std::size_t)r];
         for (int c = 0; c < MD; ++c) {
@@ -592,6 +601,15 @@ TransformerShape TransformerCore::shapeOf(const std::string& word) const {
 TransformerStats TransformerCore::stats() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return stats_;
+}
+
+void TransformerCore::setCognition(double phi, double valence, double trust,
+                                   double surprise) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    cog_phi_ = clampd(phi, 0.0, 1.0);
+    cog_valence_ = clampd(valence, -1.0, 1.0);
+    cog_trust_ = clampd(trust, 0.0, 1.0);
+    cog_surprise_ = clampd(surprise, 0.0, 1.0);
 }
 
 void TransformerCore::save(std::ostream& out) const {

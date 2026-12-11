@@ -223,7 +223,10 @@ std::string Observer::stateReport() const {
         << " temperature=" << view_.temperature
         << " notes=" << notes_.size()
         << " mem=" << MemoryLoop::get().size()
-        << " rehearsals=" << SelfTrainer::get().steps();
+        << " rehearsals=" << SelfTrainer::get().steps()
+        << " workspace=" << Language::get().field().workspace
+        << " qualia=" << Language::get().field().qualia
+        << " goal=" << Language::get().field().goal;
     return oss.str();
 }
 

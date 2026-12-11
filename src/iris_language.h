@@ -88,6 +88,42 @@ struct Percept {
     double attention = 0.3;  // [0, 1]
 };
 
+// The cognitive substrate, read into one set of numbers. Every language
+// pathway reads this field before it acts, and every reply writes its effect
+// back into the substrate it came from.
+struct CognitiveField {
+    double valence = 0.0;         // feeling, [-1, 1]
+    double arousal = 0.0;         // energy, [0, 1]
+    double phi = 0.0;             // integrated information, [0, 1]
+    double attention = 0.3;       // [0, 1]
+    double workspace = 0.0;       // how much the global workspace holds, [0, 1]
+    double qualia = 0.0;          // strength of the current experience, [0, 1]
+    double certainty = 0.5;       // [0, 1]
+    double goal = 0.0;            // pressure of the strongest open goal, [0, 1]
+    double trust = 0.5;           // self-trust and calibration, [0, 1]
+    double memory = 0.0;          // how much memory is in play, [0, 1]
+    double prediction_error = 0.0;
+    double curiosity = 0.5;
+    double dominance = 0.5;
+    std::vector<std::string> anchors;  // tokens active in the workspace
+    bool valid = false;
+};
+
+// What a reply did, so the host can write it back into the substrate.
+struct ReplyEffect {
+    std::string prompt;
+    std::string reply;
+    std::vector<std::string> words;
+    std::vector<std::string> prompt_words;
+    double quality = 0.0;
+    double coverage = 0.0;
+    double flow = 0.0;
+    double temperature = 1.0;
+    double valence = 0.0;
+    int attempts = 0;
+    bool valid = false;
+};
+
 // A memory hook: given the words of a prompt, give the place on the plane
 // that similar remembered exchanges occupy, and the words that carry it.
 // Returning false means "no memory applies".
@@ -155,6 +191,12 @@ public:
     void setMemoryGrounder(MemoryGrounder g);
     void setSelfState(const SelfState& state);
     void setNextScorer(NextScorer g);
+
+    // The substrate is read into the language before a reply, and the reply
+    // reports its effect back to the host after one.
+    void setCognitiveField(const CognitiveField& field);
+    const CognitiveField& field() const { return field_; }
+    const ReplyEffect& lastEffect() const { return effect_; }
 
     // The lexical signature of a spelling: a deterministic unit vector that
     // makes two different spellings different before either is grounded.
@@ -247,6 +289,9 @@ private:
         std::vector<ReasonStep> token_steps;
         std::vector<std::string> sentence_steps;
         double quality = -1e9;
+        double coverage = 0.0;
+        double flow = 0.0;
+        double temperature = 1.0;
         std::string plan;
     };
     Attempt compose(const std::deque<std::string>& open_context, const SemVec& aim,
@@ -291,6 +336,8 @@ private:
     MemoryGrounder memory_;
     SelfState     self_;
     NextScorer    next_scorer_;
+    CognitiveField field_;
+    ReplyEffect    effect_;
     std::mt19937_64 rng_;
     // The host drives the engine from the screen loop and the HTTP handler.
     // One lock keeps a reply whole while either of them speaks.
