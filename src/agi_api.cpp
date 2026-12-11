@@ -1,8 +1,11 @@
 #include "agi_api.h"
 #include "module_integration.h"
 #include "market.h"
-#include <sstream>
+#include <algorithm>
+#include <cmath>
 #include <iomanip>
+#include <map>
+#include <sstream>
 
 extern void sv(const std::string& filename);
 extern void ld(const std::string& filename);
@@ -121,9 +124,14 @@ HttpResponse AGI_API::handle_ui(const HttpRequest&) {
     // even when its own fetch is slow or blocked, and the poll only updates
     // them. Without this it sits at GEN 0 until the first fetch succeeds.
     std::string boot = "null";
+    iris::market::Snapshot snap;
     try {
         auto& engine = iris::market::Engine::get();
-        if (engine.ready()) boot = engine.json();
+        if (!engine.ready()) engine.boot("market/prices.csv");
+        if (engine.ready()) {
+            snap = engine.snapshot();
+            boot = engine.json();
+        }
     } catch (...) {
         boot = "null";
     }
@@ -134,6 +142,7 @@ HttpResponse AGI_API::handle_ui(const HttpRequest&) {
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>I.R.I.S · Market</title>
+<noscript><meta http-equiv="refresh" content="10"></noscript>
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
 body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#fff;color:#000;min-height:100vh;display:flex;flex-direction:column}
@@ -215,24 +224,24 @@ footer{border-top:1px solid #e0e0e0;padding:9px 18px;font-size:10px;color:#888;f
     <div><h1>I.R.I.S</h1><div class="sub">stock predictor · no chat</div></div>
   </div>
   <div class="right">
-    <div class="pill" id="asof">—</div>
-    <div class="pill" id="gen">GEN 0</div>
-    <div class="live"><span class="dot"></span><span id="status">self-evolving</span></div>
+    <div class="pill" id="asof">{{ASOF}}</div>
+    <div class="pill" id="gen">{{GEN}}</div>
+    <div class="live"><span class="dot"></span><span id="status">{{STATUS}}</span></div>
     <button class="btn ghost" onclick="sync()" id="syncbtn">Sync data</button>
     <button class="btn" onclick="pull(true)">Refresh</button>
   </div>
 </header>
 
 <div class="kpis">
-  <div class="kpi"><span>Holdout Sharpe</span><strong id="k1">—</strong><em id="k1s">out-of-sample window</em></div>
-  <div class="kpi"><span>Hit rate</span><strong id="k2">—</strong><em id="k2s">days in profit</em></div>
-  <div class="kpi"><span>Held book</span><strong id="k3">—</strong><em id="k3s">gross · dollar neutral</em></div>
-  <div class="kpi"><span>Expert trust π</span><strong id="k4">—</strong><em id="k4s">X / Y</em></div>
+  <div class="kpi"><span>Holdout Sharpe</span><strong id="k1">{{K1}}</strong><em id="k1s">{{K1S}}</em></div>
+  <div class="kpi"><span>Hit rate</span><strong id="k2">{{K2}}</strong><em id="k2s">days in profit</em></div>
+  <div class="kpi"><span>Held book</span><strong id="k3">{{K3}}</strong><em id="k3s">{{K3S}}</em></div>
+  <div class="kpi"><span>Expert trust π</span><strong id="k4">{{K4}}</strong><em id="k4s">X / Y</em></div>
 </div>
 
 <main>
   <section class="panel preds">
-    <div class="ph"><h2>Predictions</h2><span class="muted" id="note">—</span></div>
+    <div class="ph"><h2>Predictions</h2><span class="muted" id="note">{{NOTE}}</span></div>
     <div class="scroll">
       <table>
         <thead><tr>
@@ -240,46 +249,39 @@ footer{border-top:1px solid #e0e0e0;padding:9px 18px;font-size:10px;color:#888;f
           <th class="r">Drive</th><th class="r">P</th><th class="r">Expect</th>
           <th class="r">Target</th><th class="r">Held</th><th class="r">Signal</th>
         </tr></thead>
-        <tbody id="rows"><tr><td colspan="10" class="empty">loading the formula…</td></tr></tbody>
+        <tbody id="rows">{{ROWS}}</tbody>
       </table>
     </div>
   </section>
 
   <aside>
     <section class="panel">
-      <div class="ph"><h2>Self</h2><span class="muted" id="selfnote">substrate</span></div>
-      <dl id="self">
-        <dt>self gain</dt><dd>—</dd>
-        <dt>curiosity</dt><dd>—</dd>
-        <dt>Φ integrated</dt><dd>—</dd>
-        <dt>attention</dt><dd>—</dd>
-        <dt>brain tilt</dt><dd>—</dd>
-        <dt>bars</dt><dd>—</dd>
-      </dl>
+      <div class="ph"><h2>Self</h2><span class="muted" id="selfnote">{{SELFNOTE}}</span></div>
+      <dl id="self">{{SELF}}</dl>
     </section>
 
     <section class="panel">
-      <div class="ph"><h2>Evolution</h2><span class="muted" id="evobadge">—</span></div>
-      <div class="genes" id="genes"></div>
-      <ol class="log" id="log"></ol>
+      <div class="ph"><h2>Evolution</h2><span class="muted" id="evobadge">{{EVOBADGE}}</span></div>
+      <div class="genes" id="genes">{{GENES}}</div>
+      <ol class="log" id="log">{{LOG}}</ol>
     </section>
 
     <section class="panel">
-      <div class="ph"><h2>Neighbours</h2><span class="muted" id="psym">—</span></div>
-      <div id="peers"><div class="empty">select a stock</div></div>
+      <div class="ph"><h2>Neighbours</h2><span class="muted" id="psym">{{PSYM}}</span></div>
+      <div id="peers">{{PEERS}}</div>
     </section>
   </aside>
 
   <section class="panel eq">
-    <div class="ph"><h2>Equity · select then holdout</h2><span class="muted" id="eqnote">—</span></div>
-    <svg id="chart" viewBox="0 0 600 150" preserveAspectRatio="none"></svg>
+    <div class="ph"><h2>Equity · select then holdout</h2><span class="muted" id="eqnote">{{EQNOTE}}</span></div>
+    <svg id="chart" viewBox="0 0 600 150" preserveAspectRatio="none">{{CHART}}</svg>
   </section>
 </main>
 
 <footer>
   <span>u = R − βS · e = u − ΣλF · p = Φ(|g′|/√var) · target = drive demeaned, gross 1</span>
   <span>defaults H 5 · M 2 · k 0.3 · η 0.3 · floor 0.1 · KNN 8 · the genome evolves them · π resets every run</span>
-  <span id="src">Yahoo chart · no key</span>
+  <span id="src">{{SRC}}</span>
 </footer>
 
 <script>
@@ -426,9 +428,158 @@ setInterval(pull, 6000);
 </body>
 </html>)html";
 
+    // Render the first view here, in C++. The table, the cards, the chart and
+    // the log are finished before the page leaves the server, so the page is
+    // correct even when the browser does not run its script at all.
+    auto f2 = [](double v, int n) {
+        if (!std::isfinite(v)) return std::string("—");
+        std::ostringstream o;
+        o << std::fixed << std::setprecision(n) << v;
+        return o.str();
+    };
+    auto pct = [&](double v, int n) {
+        if (!std::isfinite(v)) return std::string("—");
+        std::ostringstream o;
+        o << std::fixed << std::setprecision(n) << (v * 100.0) << '%';
+        return o.str();
+    };
+
+    std::map<std::string, std::string> frag;
+    const auto& evo = snap.evo;
+    frag["ASOF"] = snap.ok ? snap.asof : std::string("—");
+    frag["GEN"] = "GEN " + std::to_string(evo.generation);
+    frag["STATUS"] = snap.ok ? "live" : "offline";
+    frag["K1"] = f2(snap.sharpe, 2);
+    frag["K1S"] = (snap.note.empty() ? std::string("holdout") : snap.note) +
+                  " · return " + pct(snap.totalReturn, 2);
+    frag["K2"] = pct(snap.hit, 1);
+    frag["K3"] = f2(snap.gross, 2);
+    frag["K3S"] = "turnover " + pct(snap.turnover, 1) + " · dollar neutral";
+    frag["K4"] = std::to_string((int)std::lround(snap.piX * 100)) + " / " +
+                 std::to_string((int)std::lround(snap.piY * 100));
+    frag["NOTE"] = std::to_string(snap.universe) + " stocks · " +
+                   std::to_string(snap.days) + " bars";
+
+    double maxDrive = 1e-9;
+    for (const auto& r : snap.stocks) maxDrive = std::max(maxDrive, std::fabs(r.drive));
+    std::ostringstream rows;
+    for (std::size_t i = 0; i < snap.stocks.size(); ++i) {
+        const auto& r = snap.stocks[i];
+        rows << "<tr" << (i == 0 ? " class=\"sel\"" : "") << ">"
+             << "<td class=\"sym\">" << r.symbol << "</td>"
+             << "<td class=\"sec\">" << (r.sector.empty() ? "—" : r.sector) << "</td>"
+             << "<td class=\"r\">" << f2(r.last, 2) << "</td>"
+             << "<td class=\"r\">" << (r.ret >= 0.0 ? "▲ " : "▼ ") << pct(std::fabs(r.ret), 2)
+             << "</td>"
+             << "<td class=\"r\">" << f2(r.drive / maxDrive, 2) << "</td>"
+             << "<td class=\"r\">" << f2(r.p, 2) << "</td>"
+             << "<td class=\"r\">" << pct(r.expect, 2) << "</td>"
+             << "<td class=\"r\">" << pct(r.target, 2) << "</td>"
+             << "<td class=\"r\">" << pct(r.held, 2) << "</td>"
+             << "<td class=\"r sig\">"
+             << (r.signal > 0 ? "▲ LONG" : (r.signal < 0 ? "▼ SHORT" : "· FLAT"))
+             << "</td></tr>";
+    }
+    frag["ROWS"] = rows.str();
+
+    std::ostringstream self;
+    auto dl = [&](const char* k, const std::string& v) {
+        self << "<dt>" << k << "</dt><dd>" << v << "</dd>";
+    };
+    dl("self gain", f2(snap.selfGain, 2));
+    dl("curiosity", f2(snap.curiosity, 2));
+    dl("Φ integrated", f2(snap.phi, 2));
+    dl("attention", f2(snap.attention, 2));
+    dl("brain tilt", f2(snap.tilt, 2));
+    dl("bars", std::to_string(snap.days) + " / " + std::to_string(snap.universe));
+    frag["SELF"] = self.str();
+    frag["SELFNOTE"] = "gain sets trust, curiosity sets mutation";
+
+    const char* gname[8] = {"knn", "h", "k", "eta", "floor", "cost", "H", "tilt"};
+    std::ostringstream genes;
+    for (int i = 0; i < 8; ++i)
+        genes << "<span class=\"chip\">" << gname[i] << ' '
+              << f2(evo.genes[(std::size_t)i], evo.genes[(std::size_t)i] >= 10 ? 0 : 2)
+              << "</span>";
+    genes << "<span class=\"chip\">σ " << f2(evo.sigma, 2) << "</span>";
+    frag["GENES"] = genes.str();
+    frag["EVOBADGE"] = "select " + f2(evo.best, 2) + " · " + std::to_string(evo.accepted) +
+                       "/" + std::to_string(evo.trials) + " kept";
+
+    std::ostringstream log;
+    int shown = 0;
+    for (auto it = evo.log.rbegin(); it != evo.log.rend() && shown < 7; ++it, ++shown)
+        log << "<li>" << *it << "</li>";
+    frag["LOG"] = log.str();
+
+    const std::string sel = snap.stocks.empty() ? std::string() : snap.stocks.front().symbol;
+    frag["PSYM"] = sel.empty() ? std::string("—") : sel + " · nearest in z-space";
+    std::ostringstream peers;
+    const auto pit = snap.peers.find(sel);
+    if (pit == snap.peers.end() || pit->second.empty()) {
+        peers << "<div class=\"empty\">no neighbours</div>";
+    } else {
+        for (const auto& p : pit->second)
+            peers << "<div class=\"peer\"><b>" << p.symbol
+                  << "</b><span class=\"bar\"><i style=\"width:"
+                  << std::max(2, (int)std::lround(p.q * 100.0))
+                  << "%\"></i></span><span>q " << f2(p.q, 2) << "</span></div>";
+    }
+    frag["PEERS"] = peers.str();
+
+    std::ostringstream chart;
+    if (snap.equity.size() >= 2) {
+        const std::size_t n = snap.equity.size();
+        const std::size_t from = n > 130 ? n - 130 : 0;
+        double lo = snap.equity[from], hi = lo;
+        for (std::size_t i = from; i < n; ++i) {
+            lo = std::min(lo, snap.equity[i]);
+            hi = std::max(hi, snap.equity[i]);
+        }
+        if (hi - lo < 1e-9) { hi = lo + 0.01; lo -= 0.01; }
+        const double W = 600.0, H = 150.0, pad = 10.0;
+        auto X = [&](std::size_t i) {
+            return pad + (double)(i - from) / (double)(n - from - 1) * (W - 2.0 * pad);
+        };
+        auto Y = [&](double y) { return H - pad - (y - lo) / (hi - lo) * (H - 2.0 * pad); };
+        chart << std::fixed << std::setprecision(1);
+        chart << "<line x1=\"" << pad << "\" y1=\"" << Y(1.0) << "\" x2=\"" << (W - pad)
+              << "\" y2=\"" << Y(1.0) << "\" stroke=\"#e0e0e0\" stroke-width=\"1\"/>";
+        chart << "<polyline points=\"";
+        for (std::size_t i = from; i < n; ++i)
+            chart << (i > from ? "," : "") << X(i) << "," << Y(snap.equity[i]);
+        chart << "\" fill=\"none\" stroke=\"#000\" stroke-width=\"1.6\" vector-effect=\"non-scaling-stroke\"/>";
+        chart << "<circle cx=\"" << X(n - 1) << "\" cy=\"" << Y(snap.equity[n - 1])
+              << "\" r=\"2.6\" fill=\"#000\"/>";
+        std::ostringstream eqn;
+        const std::string d0 = snap.equityDates.size() > from
+                                   ? snap.equityDates[from]
+                                   : std::string();
+        eqn << d0 << " → " << (snap.equityDates.empty() ? std::string() : snap.equityDates.back())
+            << " · " << (snap.equity.back() >= 1.0 ? "+" : "") << std::fixed
+            << std::setprecision(2) << (snap.equity.back() - 1.0) * 100.0 << '%';
+        frag["EQNOTE"] = eqn.str();
+    } else {
+        frag["EQNOTE"] = "no test window yet";
+    }
+    frag["CHART"] = chart.str();
+    frag["SRC"] = "Yahoo chart · no key · " +
+                  (snap.fetched.empty() ? std::string("cached bars") : snap.fetched);
+
+    for (const auto& [key, value] : frag) {
+        const std::string tok = "{{" + key + "}}";
+        std::size_t p = 0;
+        while ((p = page.find(tok, p)) != std::string::npos) {
+            page.replace(p, tok.size(), value);
+            p += value.size();
+        }
+    }
+
     const std::string token = "/*BOOT*/null";
     const std::size_t at = page.find(token);
     if (at != std::string::npos) page.replace(at, token.size(), boot);
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
+    resp.headers["Pragma"] = "no-cache";
     resp.body = page;
     return resp;
 }
