@@ -13,6 +13,7 @@ extern void ld(const std::string& filename);
 AGI_API::AGI_API(int port) : server_(std::make_unique<WebServer>(port)) {
     server_->register_route("GET", "/api/market", [this](const HttpRequest& req) { return handle_market(req); });
     server_->register_route("POST", "/api/market/refresh", [this](const HttpRequest& req) { return handle_sync(req); });
+    server_->register_route("GET", "/sync", [this](const HttpRequest& req) { return handle_sync_get(req); });
     server_->register_route("POST", "/api/save", [this](const HttpRequest& req) { return handle_save(req); });
     server_->register_route("POST", "/api/load", [this](const HttpRequest& req) { return handle_load(req); });
     server_->register_route("GET", "/", [this](const HttpRequest& req) { return handle_ui(req); });
@@ -89,6 +90,18 @@ HttpResponse AGI_API::handle_sync(const HttpRequest&) {
     return resp;
 }
 
+HttpResponse AGI_API::handle_sync_get(const HttpRequest&) {
+    HttpResponse resp;
+    resp.status_code = 303;
+    resp.headers["Location"] = "/";
+    try {
+        auto& engine = iris::market::Engine::get();
+        if (!engine.ready()) engine.boot("market/prices.csv");
+        engine.refresh();
+    } catch (...) {}
+    return resp;
+}
+
 HttpResponse AGI_API::handle_save(const HttpRequest&) {
     HttpResponse resp;
     resp.status_code = 200;
@@ -123,18 +136,12 @@ HttpResponse AGI_API::handle_ui(const HttpRequest&) {
     // The first read travels inside the page. The page shows real numbers
     // even when its own fetch is slow or blocked, and the poll only updates
     // them. Without this it sits at GEN 0 until the first fetch succeeds.
-    std::string boot = "null";
     iris::market::Snapshot snap;
     try {
         auto& engine = iris::market::Engine::get();
         if (!engine.ready()) engine.boot("market/prices.csv");
-        if (engine.ready()) {
-            snap = engine.snapshot();
-            boot = engine.json();
-        }
-    } catch (...) {
-        boot = "null";
-    }
+        if (engine.ready()) snap = engine.snapshot();
+    } catch (...) {}
 
     std::string page = R"html(<!DOCTYPE html>
 <html lang="en">
@@ -142,7 +149,7 @@ HttpResponse AGI_API::handle_ui(const HttpRequest&) {
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>I.R.I.S · Market</title>
-<noscript><meta http-equiv="refresh" content="10"></noscript>
+<meta http-equiv="refresh" content="10">
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
 body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#fff;color:#000;min-height:100vh;display:flex;flex-direction:column}
@@ -227,8 +234,8 @@ footer{border-top:1px solid #e0e0e0;padding:9px 18px;font-size:10px;color:#888;f
     <div class="pill" id="asof">{{ASOF}}</div>
     <div class="pill" id="gen">{{GEN}}</div>
     <div class="live"><span class="dot"></span><span id="status">{{STATUS}}</span></div>
-    <button class="btn ghost" onclick="sync()" id="syncbtn">Sync data</button>
-    <button class="btn" onclick="pull(true)">Refresh</button>
+    <a class="btn ghost" href="/sync" id="syncbtn">Sync data</a>
+    <a class="btn" href="/">Refresh</a>
   </div>
 </header>
 
@@ -284,153 +291,13 @@ footer{border-top:1px solid #e0e0e0;padding:9px 18px;font-size:10px;color:#888;f
   <span id="src">{{SRC}}</span>
 </footer>
 
-<script>
-const $ = id => document.getElementById(id);
-let D = /*BOOT*/null, sel = null, busy = false;
-
-const ok = x => typeof x === 'number' && isFinite(x);
-const num = (x, n = 2) => ok(x) ? Number(x).toFixed(n) : '—';
-const pct = (x, n = 2) => ok(x) ? (x * 100).toFixed(n) + '%' : '—';
-const sgn = x => ok(x) && x > 0 ? '▲' : (ok(x) && x < 0 ? '▼' : '·');
-
-async function pull(manual) {
-  if (busy) return;
-  busy = true;
-  if (manual) $('status').textContent = 'reading';
-  try {
-    const r = await fetch('/api/market', {cache: 'no-store'});
-    const d = await r.json();
-    if (!d.ok) throw new Error(d.error || 'engine idle');
-    D = d;
-    if (!sel || !D.stocks.some(s => s.symbol === sel)) sel = D.stocks.length ? D.stocks[0].symbol : null;
-    $('status').textContent = 'self-evolving';
-    render();
-  } catch (e) {
-    $('status').textContent = D ? 'cached snapshot' : 'offline';
-    if (!D) $('note').textContent = String(e.message || e);
-  }
-  busy = false;
-}
-
-function kpis() {
-  $('k1').textContent = num(D.sharpe);
-  $('k1s').textContent = (D.note || 'holdout') + ' · return ' + pct(D.total_return);
-  $('k2').textContent = pct(D.hit, 1);
-  $('k2s').textContent = 'days in profit';
-  $('k3').textContent = num(D.gross, 2);
-  $('k3s').textContent = 'turnover ' + pct(D.turnover, 1) + ' · dollar neutral';
-  $('k4').textContent = Math.round(D.pi.x * 100) + ' / ' + Math.round(D.pi.y * 100);
-  $('k4s').textContent = 'X cumulative / Y peer-adjusted';
-  $('asof').textContent = D.asof;
-  $('gen').textContent = 'GEN ' + D.evolution.generation;
-  $('note').textContent = D.universe + ' stocks · ' + D.days + ' bars';
-}
-
-function rows() {
-  const body = $('rows');
-  body.innerHTML = '';
-  const maxDrive = Math.max(1e-9, ...D.stocks.map(s => Math.abs(s.drive)));
-  for (const s of D.stocks) {
-    const tr = document.createElement('tr');
-    if (s.symbol === sel) tr.className = 'sel';
-    tr.onclick = () => { sel = s.symbol; rows(); peers(); };
-    const sig = s.signal > 0 ? '▲ LONG' : (s.signal < 0 ? '▼ SHORT' : '· FLAT');
-    tr.innerHTML =
-      '<td class="sym">' + s.symbol + '</td>' +
-      '<td class="sec">' + (s.sector || '—') + '</td>' +
-      '<td class="r">' + num(s.last, 2) + '</td>' +
-      '<td class="r">' + sgn(s.ret) + ' ' + pct(Math.abs(s.ret), 2) + '</td>' +
-      '<td class="r">' + num(s.drive / maxDrive, 2) + '</td>' +
-      '<td class="r">' + num(s.p, 2) + '</td>' +
-      '<td class="r">' + pct(s.expect, 2) + '</td>' +
-      '<td class="r">' + pct(s.target, 2) + '</td>' +
-      '<td class="r">' + pct(s.held, 2) + '</td>' +
-      '<td class="r sig">' + sig + '</td>';
-    body.appendChild(tr);
-  }
-}
-
-function peers() {
-  $('psym').textContent = sel ? sel + ' · nearest in z-space' : '—';
-  const list = (sel && D.peers[sel]) || [];
-  if (!list.length) { $('peers').innerHTML = '<div class="empty">no neighbours</div>'; return; }
-  $('peers').innerHTML = list.map(p =>
-    '<div class="peer"><b>' + p.s + '</b><span class="bar"><i style="width:' +
-    Math.max(2, Math.round(p.q * 100)) + '%"></i></span><span>q ' + p.q.toFixed(2) + '</span></div>'
-  ).join('');
-}
-
-function selfPanel() {
-  const s = D.self, e = D.evolution;
-  const rows = [
-    ['self gain', num(s.gain, 2)],
-    ['curiosity', num(s.curiosity, 2)],
-    ['Φ integrated', num(s.phi, 2)],
-    ['attention', num(s.attention, 2)],
-    ['brain tilt', num(s.tilt, 2)],
-    ['bars', D.days + ' / ' + D.universe]
-  ];
-  $('self').innerHTML = rows.map(r => '<dt>' + r[0] + '</dt><dd>' + r[1] + '</dd>').join('');
-  $('selfnote').textContent = 'gain sets trust, curiosity sets mutation';
-
-  const g = e.genes.map(x => '<span class="chip">' + x.k + ' ' + (x.v >= 10 ? x.v.toFixed(0) : x.v.toFixed(2)) + '</span>');
-  g.push('<span class="chip">σ ' + e.sigma.toFixed(2) + '</span>');
-  $('genes').innerHTML = g.join('');
-  $('evobadge').textContent = 'select ' + num(e.best) + ' · ' + e.accepted + '/' + e.trials + ' kept';
-  $('log').innerHTML = (e.log || []).slice(-7).reverse().map(l => '<li>' + l + '</li>').join('') ||
-    '<li>waiting for the first mutation</li>';
-}
-
-function chart() {
-  const v = (D.equity.values || []).slice(-130);
-  const dates = (D.equity.dates || []).slice(-130);
-  const svg = $('chart');
-  if (v.length < 2) { svg.innerHTML = '<text x="12" y="80" font-size="11" fill="#888">no test window yet</text>'; return; }
-  let lo = Math.min(...v), hi = Math.max(...v);
-  if (hi - lo < 1e-9) { hi = lo + 0.01; lo -= 0.01; }
-  const W = 600, H = 150, pad = 10;
-  const X = i => (i / (v.length - 1)) * (W - 2 * pad) + pad;
-  const Y = y => H - pad - ((y - lo) / (hi - lo)) * (H - 2 * pad);
-  const pts = v.map((y, i) => X(i).toFixed(1) + ',' + Y(y).toFixed(1)).join(' ');
-  const base = Y(1.0);
-  svg.innerHTML =
-    '<line x1="' + pad + '" y1="' + base.toFixed(1) + '" x2="' + (W - pad) + '" y2="' + base.toFixed(1) +
-    '" stroke="#e0e0e0" stroke-width="1"/>' +
-    '<polyline points="' + pts + '" fill="none" stroke="#000" stroke-width="1.6" vector-effect="non-scaling-stroke"/>' +
-    '<circle cx="' + X(v.length - 1).toFixed(1) + '" cy="' + Y(v[v.length - 1]).toFixed(1) +
-    '" r="2.6" fill="#000"/>';
-  $('eqnote').textContent = dates[0] + ' → ' + dates[dates.length - 1] + ' · ' +
-    (v[v.length - 1] >= 1 ? '+' : '') + ((v[v.length - 1] - 1) * 100).toFixed(2) + '%';
-}
-
-function render() { kpis(); rows(); peers(); selfPanel(); chart(); $('src').textContent = D.source + ' · ' + D.fetched; }
-
-async function sync() {
-  if (busy) return;
-  busy = true;
-  $('syncbtn').disabled = true;
-  $('status').textContent = 'syncing';
-  try {
-    await fetch('/api/market/refresh', {method: 'POST'});
-  } catch (e) {
-    $('status').textContent = 'offline';
-  }
-  busy = false;
-  $('syncbtn').disabled = false;
-  await pull(true);
-}
-
-document.addEventListener('keydown', e => { if (e.key === 'r' && !e.metaKey && !e.ctrlKey) pull(true); });
-if (D && D.ok) { sel = D.stocks.length ? D.stocks[0].symbol : null; render(); $('status').textContent = 'live'; }
-pull();
-setInterval(pull, 6000);
-</script>
+<!-- one renderer: the page is finished in C++ before it leaves the server -->
 </body>
 </html>)html";
 
-    // Render the first view here, in C++. The table, the cards, the chart and
-    // the log are finished before the page leaves the server, so the page is
-    // correct even when the browser does not run its script at all.
+    // One renderer. The table, the cards, the chart and the log are built here,
+    // in C++, from the same snapshot the JSON route uses. The page carries no
+    // second renderer, so the server and a script cannot disagree.
     auto f2 = [](double v, int n) {
         if (!std::isfinite(v)) return std::string("—");
         std::ostringstream o;
@@ -448,7 +315,8 @@ setInterval(pull, 6000);
     const auto& evo = snap.evo;
     frag["ASOF"] = snap.ok ? snap.asof : std::string("—");
     frag["GEN"] = "GEN " + std::to_string(evo.generation);
-    frag["STATUS"] = snap.ok ? "live" : "offline";
+    frag["STATUS"] = !snap.ok ? "offline"
+                    : (snap.fetched.rfind("live", 0) == 0 ? "live" : "cached");
     frag["K1"] = f2(snap.sharpe, 2);
     frag["K1S"] = (snap.note.empty() ? std::string("holdout") : snap.note) +
                   " · return " + pct(snap.totalReturn, 2);
@@ -575,9 +443,6 @@ setInterval(pull, 6000);
         }
     }
 
-    const std::string token = "/*BOOT*/null";
-    const std::size_t at = page.find(token);
-    if (at != std::string::npos) page.replace(at, token.size(), boot);
     resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
     resp.headers["Pragma"] = "no-cache";
     resp.body = page;

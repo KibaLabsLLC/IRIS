@@ -14409,18 +14409,26 @@ int main(){
             boot_warn("market engine error");
         }
 
-        boot_info("Starting web server on port 8080");
+        // The port is fixed in one place: the environment. The preview panel
+        // reaches the app on 3000, so the app listens there directly and no
+        // proxy sits in front of it.
+        int web_port = 8080;
+        if(const char* p = getenv("IRIS_PORT")) {
+            const int v = atoi(p);
+            if(v > 0 && v < 65536) web_port = v;
+        }
+        boot_info(("Starting web server on port " + to_string(web_port)).c_str());
         unique_ptr<AGI_API> agi_api;
         try {
-            agi_api = make_unique<AGI_API>(8080);
+            agi_api = make_unique<AGI_API>(web_port);
             agi_api->start();
-            boot_ok("Web server started — http://localhost:8080");
+            boot_ok(("Web server started — http://localhost:" + to_string(web_port)).c_str());
             this_thread::sleep_for(chrono::milliseconds(300));
         } catch(const exception& e) {
             boot_warn(("Web server failed: " + string(e.what())).c_str());
         }
 
-        fprintf(stdout, "\n\033[1;32m[  OK  ]\033[0m I.R.I.S is running. Web interface at http://localhost:8080\n");
+        fprintf(stdout, "\n\033[1;32m[  OK  ]\033[0m I.R.I.S is running. Web interface at http://localhost:%d\n", web_port);
         fprintf(stdout, "\033[0;37m        Press Ctrl+C to save and exit.\n\033[0m\n");
         fflush(stdout);
 

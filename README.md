@@ -471,7 +471,16 @@ of state and the last exchange.
 | `i` | API input note |
 
 The web interface at `http://localhost:8080` is not a chat. It is the stock
-predictor described in the next section.
+predictor described in the next section. The port comes from `IRIS_PORT`:
+
+```bash
+IRIS_PORT=3000 ./output/iris   # the app listens on 3000 itself, no proxy
+```
+
+The page is rendered once, in C++, from the same snapshot that `GET
+/api/market` returns. It has no script. A meta refresh reloads it every 10
+seconds, and the **Sync data** and **Refresh** buttons are plain links (`/sync`
+and `/`). Server and browser therefore cannot show different numbers.
 
 ---
 
@@ -588,6 +597,7 @@ shown as it is.
 | `GET /` | — | the market dashboard |
 | `GET /api/market` | — | the full read: predictions, book, pi, self, evolution, equity, peers |
 | `POST /api/market/refresh` | — | pull fresh bars now: `{"status":"refreshed","note":"live · 30 symbols · 1 new bars"}` |
+| `GET /sync` | — | pull fresh bars, then redirect to `/` (the Sync button) |
 | `POST /api/save` | — | `{"status":"saved"}` |
 | `POST /api/load` | — | `{"status":"loaded"}` |
 
