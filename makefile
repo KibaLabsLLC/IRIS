@@ -47,6 +47,7 @@ MODULE_SRCS := $(SRC)iris_language.cpp \
                $(SRC)grammar_engine.cpp \
                $(SRC)introspection.cpp \
                $(SRC)hyperbrain.cpp \
+               $(SRC)self_web.cpp \
                $(SRC)corpus_boot.cpp \
                $(SRC)cognition_bridge.cpp \
                $(SRC)seed_book.cpp \

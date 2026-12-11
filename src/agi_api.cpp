@@ -2,6 +2,7 @@
 #include "module_integration.h"
 #include "introspection.h"
 #include "hyperbrain.h"
+#include "self_web.h"
 #include "cognition_bridge.h"
 #include <sstream>
 #include <iomanip>
@@ -140,6 +141,10 @@ HttpResponse AGI_API::handle_chat(const HttpRequest& req) {
             << ",\"temperature\":" << eff.temperature
             << ",\"attempts\":" << eff.attempts
             << ",\"words\":" << eff.words.size() << "}"
+            << ",\"web\":{\"nodes\":" << iris::SelfWeb::get().nodeCount()
+            << ",\"links\":" << iris::SelfWeb::get().linkCount()
+            << ",\"self_gain\":" << iris::SelfWeb::get().selfGain()
+            << ",\"self\":\"" << json_escape(iris::SelfWeb::get().report()) << "\"}"
             << ",\"brain\":{\"nodes\":" << bs.nodes
             << ",\"synapses\":" << bs.synapses
             << ",\"domains\":" << bs.domains

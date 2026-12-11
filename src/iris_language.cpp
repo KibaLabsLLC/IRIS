@@ -1021,6 +1021,51 @@ void Language::setTokenScorer(TokenScorer g) {
     token_scorer_ = std::move(g);
 }
 
+void Language::setWebScorer(WebScorer g) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    web_scorer_ = std::move(g);
+}
+
+void Language::forEachLink(
+    const std::function<void(const std::string&, const std::string&, double)>& fn) const {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    for (const auto& row : next1_) {
+        std::vector<std::pair<double, std::string>> top;
+        top.reserve(row.second.size());
+        for (const auto& e : row.second) top.emplace_back(e.second, e.first);
+        double total = 0.0;
+        for (const auto& e : row.second) total += e.second;
+        if (total <= 0.0) continue;
+        const std::size_t keep = std::min<std::size_t>(4, top.size());
+        std::partial_sort(top.begin(), top.begin() + (std::ptrdiff_t)keep, top.end(),
+                          [](const auto& a, const auto& b) { return a.first > b.first; });
+        for (std::size_t i = 0; i < keep; ++i)
+            fn(row.first, top[i].second, 0.55 * top[i].first / total);
+    }
+}
+
+void Language::forEachNearestToken(
+    int sample,
+    const std::function<void(const std::string&, const std::string&, double)>& fn) const {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    std::vector<std::pair<std::string, Plane>> all;
+    all.reserve(words_.size());
+    for (const auto& kv : words_) all.emplace_back(kv.first, kv.second.plane);
+    if (all.empty()) return;
+    const std::size_t stride =
+        std::max<std::size_t>(1, all.size() / (std::size_t)std::max(1, sample));
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        double best = -1.0;
+        std::size_t best_at = i;
+        for (std::size_t j = 0; j < all.size(); j += stride) {
+            if (j == i) continue;
+            const double d = proximity(all[i].second, all[j].second);
+            if (d > best) { best = d; best_at = j; }
+        }
+        if (best_at != i) fn(all[i].first, all[best_at].first, 0.35 * std::max(0.0, best));
+    }
+}
+
 void Language::setCognitiveField(const CognitiveField& field) {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     field_ = field;
@@ -1811,6 +1856,12 @@ std::vector<Candidate> Language::rank(const std::deque<std::string>& context,
         if (token_scorer_)
             c.score += (0.10 + 0.14 * clampd(field_.phi, 0.0, 1.0)) *
                        token_scorer_(context, c.word);
+
+        // The self web ties every word to the word before it and to the self
+        // model, the brain and the field. A word that the web holds near the
+        // last word and near the self is the word this system would say.
+        if (web_scorer_ && !context.empty())
+            c.score += 0.07 * web_scorer_(context.back(), c.word);
     }
 
     std::vector<Candidate> ranked;

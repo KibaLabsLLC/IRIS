@@ -213,6 +213,27 @@ void Observer::feedBack(Language& lang) const {
     lang.setSelfState(state);
 }
 
+void Observer::readWeb(const std::vector<std::pair<std::string, double>>& hubs,
+                       double self_gain) {
+    if (hubs.empty()) return;
+    for (const auto& h : hubs) {
+        if (h.first.empty()) continue;
+        if (std::find(anchors_.begin(), anchors_.end(), h.first) == anchors_.end()) {
+            anchors_.push_back(h.first);
+            if (anchors_.size() > 6) anchors_.erase(anchors_.begin());
+        }
+    }
+    // The web's own gain is part of what the self reports about itself.
+    std::ostringstream note;
+    note << "web: ";
+    for (std::size_t i = 0; i < hubs.size() && i < 3; ++i) {
+        if (i > 0) note << ", ";
+        note << hubs[i].first;
+    }
+    note << " (gain " << std::fixed << std::setprecision(2) << self_gain << ")";
+    view_.note = view_.note.empty() ? note.str() : view_.note + " | " + note.str();
+}
+
 std::string Observer::stateReport() const {
     std::ostringstream oss;
     oss << std::fixed << std::setprecision(3)

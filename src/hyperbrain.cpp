@@ -345,13 +345,14 @@ double HyperBrain::score(const std::deque<std::string>& context,
     for (std::size_t i = context.size() > 4 ? context.size() - 4 : 0;
          i < context.size(); ++i)
         key += context[i] + "|";
-    key += std::to_string((int)(gain_ * 100.0));
+    key += std::to_string((int)(gain_ * 100.0)) + ":";
+    key += std::to_string((int)(self_gain_ * 100.0));
     if (key != cache_key_ || cache_nodes_ != nodes_.size()) {
         Language& lang = Language::get();
         std::vector<std::string> toks(context.begin(), context.end());
         cache_x_ = BrainState{};
         if (!toks.empty()) cache_x_ = contextVector(lang, toks, toks.size() - 1);
-        step(cache_x_, gain_);
+        step(cache_x_, gain_ * self_gain_);
         cache_key_ = key;
         cache_nodes_ = nodes_.size();
     }
@@ -384,6 +385,36 @@ void HyperBrain::setField(const CognitiveField& field) {
             0.30 * clampd(field.phi, 0.0, 1.0) +
             0.20 * clampd(field.certainty, 0.0, 1.0);
     cache_key_.clear();
+}
+
+void HyperBrain::setSelfGain(double gain) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const double g = gain < 0.6 ? 0.6 : (gain > 1.4 ? 1.4 : gain);
+    if (std::fabs(g - self_gain_) < 0.01) return;
+    self_gain_ = g;
+    cache_key_.clear();
+}
+
+double HyperBrain::selfGain() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return self_gain_;
+}
+
+std::vector<std::pair<std::string, std::vector<std::string>>> HyperBrain::nodeDomains() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<std::pair<std::string, std::vector<std::string>>> out;
+    out.reserve(nodes_.size());
+    for (const BrainNode& n : nodes_) {
+        std::vector<std::string> toks(n.tokens.begin(), n.tokens.end());
+        // One node can own thousands of tokens. The web ties the ones the
+        // node reads most, so the tie stays meaningful and small.
+        if (toks.size() > 600) {
+            std::sort(toks.begin(), toks.end());
+            toks.resize(600);
+        }
+        out.emplace_back(n.domain, std::move(toks));
+    }
+    return out;
 }
 
 void HyperBrain::observe(const std::vector<std::string>& tokens) {

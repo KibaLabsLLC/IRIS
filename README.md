@@ -248,7 +248,7 @@ no transformer in the reply path.
   runs each sentence word by word, carries its state forward and trains every
   position against the word that follows. Six epochs, up to 260,000 positions
   each, with a ceiling of 95 seconds. On this machine that is 1.45 million
-  positions in 62 seconds, and a boot of about 66 seconds with the texts
+  positions in 62 seconds, and a boot of about 70 to 90 seconds with the texts
   already on disk. The extra books matter: the reply gets its grammar from
   several voices, not from one author.
 - **Geometry, not attention.** The language core scores a candidate by how
@@ -261,6 +261,39 @@ no transformer in the reply path.
 `tools/fetch_modern_corpus.py` downloads the modern text. The download only
 runs when `corpus/` is empty; a boot without a network reads the built-in
 corpora instead.
+
+### The self web
+
+[`src/self_web.{h,cpp}`](src/self_web.h) ties every token and every number of
+the system into one web. Each tie is one number and it runs both ways: a
+lookup from either end gives the same answer.
+
+- **Tokens to tokens.** Every word is tied to the four words that followed it
+  most in the corpus, and to the word nearest it in meaning. A word never
+  stands outside the web: the boot builds about 15,350 token nodes and 47,000
+  ties.
+- **The self model to the words.** `readSelf` writes the self view into the
+  web: `self:trust`, `self:drift`, `self:temperature`, `self:phi`, the mood
+  and the note. Each node is tied to the words of the turn that produced it,
+  and those words are tied back. `selfTie(word)` reads that tie.
+- **The self model to the brain.** `selfGain()` is `0.55 + 0.9·trust`, and the
+  brain multiplies its gain by it, so a self that trusts its own replies
+  lets the graph speak. The brain answers back: every node enters the web
+  with the tokens it owns, and `brain:loss` is tied to `self:trust` and
+  `self:uncertainty`. A new node adds itself to the web when it grows.
+- **The field and the memory.** `field:phi`, `field:attention` and the rest
+  are tied to the tokens the workspace holds and to the matching self nodes.
+  Every exchange adds a memory node tied to its words.
+- **The web to the word choice.** `rank()` adds `0.07 × payoff`, where the
+  payoff is mostly the tie between the last word and the candidate, so the
+  self model and the brain steer the sentence a little at every step. The
+  observer reads the web back: the words nearest the self model become its
+  anchors.
+
+The self model is therefore not a report at the end of a turn. It reads the
+words and it is read by them, and the same holds for the brain, the field and
+the memory. The API returns the web in every reply: `web.nodes`, `web.links`,
+`web.self_gain` and `web.self`.
 
 ---
 

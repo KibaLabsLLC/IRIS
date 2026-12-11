@@ -14,6 +14,7 @@
 #include "iris_language.h"
 #include "introspection.h"
 #include "hyperbrain.h"
+#include "self_web.h"
 #include "corpus_boot.h"
 #include "cognition_bridge.h"
 #include "boot_animation.h"
@@ -9943,6 +9944,20 @@ string generateResponse(const string& input) {
         try { reply = iris::language().speak(percept); } catch(...) {}
     }
 
+    // The turn is written into the self web from both ends: the self model
+    // reads the words of the turn, and the words read the self model, the
+    // brain and the field.
+    try {
+        auto& web = iris::SelfWeb::get();
+        web.readSelf(iris::Observer::get().last(), iris::Language::tokenize(input),
+                     iris::Language::tokenize(reply));
+        web.readBrain(iris::HyperBrain::get().stats());
+        web.readField(iris::cognition::snapshot());
+        web.readMemory(input, reply);
+        iris::HyperBrain::get().setSelfGain(web.selfGain());
+        iris::Observer::get().readWeb(web.hubs(4), web.selfGain());
+    } catch(...) {}
+
     // The reply is written back into the substrate it came from.
     try { iris::cognition::commit(iris::language().lastEffect()); } catch(...) {}
 
@@ -14351,6 +14366,30 @@ int main(){
                                                const std::string& word) {
                 return iris::HyperBrain::get().score(context, word);
             });
+            // The self web. Every token is tied to the tokens that follow it,
+            // and every node of the brain, the field, the memory and the self
+            // model is tied to the tokens of the turn that made it. Each tie
+            // runs both ways.
+            {
+                auto& web = iris::SelfWeb::get();
+                iris::language().forEachLink([](const std::string& a, const std::string& b,
+                                                double w) {
+                    iris::SelfWeb::get().link("t:" + a, "t:" + b, w);
+                });
+                // Every token is tied to the token nearest it in meaning, so
+                // no word stands outside the web.
+                iris::language().forEachNearestToken(
+                    192, [](const std::string& a, const std::string& b, double w) {
+                        iris::SelfWeb::get().link("t:" + a, "t:" + b, w);
+                    });
+                web.bindBrain(iris::HyperBrain::get().nodeDomains());
+                web.readBrain(iris::HyperBrain::get().stats());
+                web.readField(iris::cognition::snapshot());
+                iris::language().setWebScorer([](const std::string& a, const std::string& b) {
+                    return iris::SelfWeb::get().payoff(a, b);
+                });
+                boot_ok(("self web online — " + web.report()).c_str());
+            }
             boot_ok(("RNN brain online — " + iris::HyperBrain::get().report()).c_str());
             boot_ok(("I.R.I.S language core online — " +
                      to_string(iris::language().lexiconSize()) + " words").c_str());
@@ -14507,6 +14546,10 @@ int main(){
                         iris::language().setCognitiveField(field);
                     } catch(...) {}
                     try { iris::MemoryLoop::get().tick(); } catch(...) {}
+                    try {
+                        iris::SelfWeb::get().tick();
+                        iris::SelfWeb::get().readField(iris::cognition::snapshot());
+                    } catch(...) {}
                 }
                 if(S.g % 100 == 0) {
                     try {
@@ -14528,6 +14571,10 @@ int main(){
                     last_brain_growth = chrono::steady_clock::now();
                     try {
                         if(iris::HyperBrain::get().grow(iris::language())) {
+                            try {
+                                iris::SelfWeb::get().bindBrain(
+                                    iris::HyperBrain::get().nodeDomains());
+                            } catch(...) {}
                             const string grew = "brain grew: " + iris::HyperBrain::get().report();
                             S.internal_thoughts.push_back(grew);
                             if(S.internal_thoughts.size() > 10)

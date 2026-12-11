@@ -97,6 +97,15 @@ public:
     // The substrate sets the gain of the graph before a reply.
     void setField(const CognitiveField& field);
 
+    // The self model sets how much of the graph is heard. This is the wire
+    // from the self model into the brain.
+    void setSelfGain(double gain);
+    double selfGain() const;
+
+    // Every node with the tokens it answers for, so the web can tie each
+    // token to the node that speaks for it.
+    std::vector<std::pair<std::string, std::vector<std::string>>> nodeDomains() const;
+
     // Text that arrives after boot feeds the nodes that grow later.
     void observe(const std::vector<std::string>& tokens);
 
@@ -128,6 +137,7 @@ private:
     std::deque<std::vector<std::string>> recent_;  // text the new nodes learn from
     CognitiveField field_{};
     double gain_ = 1.0;
+    double self_gain_ = 1.0;
     bool booted_ = false;
 
     // One forward pass per context, not one per candidate word.

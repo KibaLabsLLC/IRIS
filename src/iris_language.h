@@ -193,6 +193,19 @@ public:
     void setSelfState(const SelfState& state);
     void setTokenScorer(TokenScorer g);
 
+    // The self web: what the web says about two tokens together, in [0, 1].
+    using WebScorer = std::function<double(const std::string&, const std::string&)>;
+    void setWebScorer(WebScorer g);
+    // Every word tied to its strongest followers, so the host can build one
+    // web over the whole lexicon.
+    void forEachLink(
+        const std::function<void(const std::string&, const std::string&, double)>& fn) const;
+    // Every token tied to the token nearest it in meaning, so no word stands
+    // outside the self web.
+    void forEachNearestToken(
+        int sample,
+        const std::function<void(const std::string&, const std::string&, double)>& fn) const;
+
     // The substrate is read into the language before a reply, and the reply
     // reports its effect back to the host after one.
     void setCognitiveField(const CognitiveField& field);
@@ -344,6 +357,7 @@ private:
     MemoryGrounder memory_;
     SelfState     self_;
     TokenScorer   token_scorer_;
+    WebScorer     web_scorer_;
     CognitiveField field_;
     ReplyEffect    effect_;
     std::mt19937_64 rng_;

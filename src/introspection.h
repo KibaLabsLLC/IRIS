@@ -65,6 +65,12 @@ public:
     // Hand the observer's read of the system back to the language core.
     void feedBack(Language& lang) const;
 
+    // Read what the self web says: the words nearest the self model enter
+    // the anchors, so the self model is pulled by its own web as much as it
+    // pulls it.
+    void readWeb(const std::vector<std::pair<std::string, double>>& hubs,
+                 double self_gain);
+
     const SelfView& last() const { return view_; }
     const std::string& journal() const { return journal_text_; }
     std::string stateReport() const;
