@@ -1853,8 +1853,16 @@ Language::Attempt Language::generate(const std::deque<std::string>& open_context
         0.12, 1.10);
     target_len = std::max(10, std::min(40, target_len));
     const int max_words = std::min(14, target_len);
-    const int beam_width = 5;
-    const int branches = 4;
+    // Two decoders over the same scores: the search (beam) and the old draw
+    // of one word at a time (sample). IRIS_DECODER=sample selects the draw.
+    static const bool sampling = [] {
+        const char* d = std::getenv("IRIS_DECODER");
+        return d != nullptr && std::string(d) == "sample";
+    }();
+    // A switch for the measurement: IRIS_NO_TOPIC turns the subject rule off.
+    static const bool no_topic = std::getenv("IRIS_NO_TOPIC") != nullptr;
+    const int beam_width = sampling ? 1 : 5;
+    const int branches = sampling ? 1 : 4;
 
     // What the prompt asked about. These words are not slots and no sentence
     // is built around them: they only raise the score of a word that answers
@@ -1893,7 +1901,7 @@ Language::Attempt Language::generate(const std::deque<std::string>& open_context
         if (it != words_.end()) { topic_sem = unit(it->second.sem); have_topic = true; }
     }
     auto beside_topic = [&](const std::string& w) {
-        if (topic_.empty()) return false;
+        if (topic_.empty() || no_topic) return false;
         if (w == topic_) return true;
         auto it = words_.find(topic_);
         return it != words_.end() && it->second.neighbours.count(w) != 0;
@@ -1922,7 +1930,7 @@ Language::Attempt Language::generate(const std::deque<std::string>& open_context
             // The first word of the answer is the subject of the question.
             // If the pool does not hold it, it is placed in the pool here,
             // from its own meaning and its own counts.
-            if (beam.words.empty() && !topic_.empty()) {
+            if (beam.words.empty() && !topic_.empty() && !no_topic) {
                 bool present = false;
                 for (const Candidate& c : pool)
                     if (c.word == topic_) { present = true; break; }
@@ -1975,7 +1983,8 @@ Language::Attempt Language::generate(const std::deque<std::string>& open_context
                 // stays beside it.
                 if (c.word == topic_ && beam.words.empty()) s += 1.60;
                 else if (beside_topic(c.word)) s += 0.14;
-                else if (have_topic && !isFunctionWord(c.word) && !isDeterminer(c.word)) {
+                else if (have_topic && !no_topic && !isFunctionWord(c.word) &&
+                         !isDeterminer(c.word)) {
                     auto wit = words_.find(c.word);
                     if (wit != words_.end() &&
                         dot(unit(wit->second.sem), topic_sem) < 0.10)
@@ -2036,6 +2045,38 @@ Language::Attempt Language::generate(const std::deque<std::string>& open_context
             }
             std::sort(picks.begin(), picks.end(),
                       [](const auto& a, const auto& b) { return a.first > b.first; });
+            if (sampling) {
+                // The old decoder: one word drawn from a softmax over the
+                // gated words, whose width comes from the substrate.
+                const std::size_t n = std::min<std::size_t>(30, picks.size());
+                const double spread = 0.05 + 0.09 * temp;
+                std::vector<double> weight(n, 0.0);
+                double sum = 0.0;
+                for (std::size_t i = 0; i < n; ++i) {
+                    weight[i] = std::exp((picks[i].first - picks[0].first) / spread);
+                    sum += weight[i];
+                }
+                std::uniform_real_distribution<double> draw(0.0, sum > 0.0 ? sum : 1.0);
+                double r = draw(rng_);
+                std::size_t at = 0;
+                for (std::size_t i = 0; i < n; ++i) {
+                    r -= weight[i];
+                    if (r <= 0.0) { at = i; break; }
+                }
+                const Candidate& c = *picks[at].second;
+                Beam grown = beam;
+                grown.words.push_back(c.word);
+                grown.ctx.push_back(c.word);
+                grown.score += picks[at].first;
+                for (const std::string& t : targets)
+                    if (grown.answered.count(t) == 0 && answers(c.word, t) > 0.55)
+                        grown.answered.insert(t);
+                const bool can_end = grown.words.size() >= 10 &&
+                                     endProbability(c.word) > 0.10;
+                if (can_end || (int)grown.words.size() >= max_words) grown.done = true;
+                next.push_back(std::move(grown));
+                continue;
+            }
             const std::size_t keep = std::min<std::size_t>(branches, picks.size());
             for (std::size_t i = 0; i < keep; ++i) {
                 const Candidate& c = *picks[i].second;
