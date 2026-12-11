@@ -23,6 +23,7 @@
 #include "struct.h"
 #include "web_server.h"
 #include "agi_api.h"
+#include "market.h"
 #include <map>
 #include <set>
 #include <cstring>
@@ -14395,6 +14396,17 @@ int main(){
                      to_string(iris::language().lexiconSize()) + " words").c_str());
         } catch(const exception& e) {
             boot_warn(("I.R.I.S language error: " + string(e.what())).c_str());
+        }
+
+        // The predictor reads the bars, teaches the brain the regime order
+        // and starts its own evolution thread before the web surface opens.
+        try {
+            iris::market::Engine::get().boot("market/prices.csv");
+            boot_ok(("market engine online — " + iris::market::Engine::get().brief()).c_str());
+        } catch(const exception& e) {
+            boot_warn(("market engine error: " + string(e.what())).c_str());
+        } catch(...) {
+            boot_warn("market engine error");
         }
 
         boot_info("Starting web server on port 8080");

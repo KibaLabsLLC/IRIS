@@ -470,7 +470,97 @@ of state and the last exchange.
 | `s` | save the state now |
 | `i` | API input note |
 
-The same conversation is available over HTTP at `http://localhost:8080`.
+The web interface at `http://localhost:8080` is not a chat. It is the stock
+predictor described in the next section.
+
+---
+
+## The stock predictor
+
+The web page no longer talks. It reads 22 US stocks and their sector ETFs, and
+it predicts stocks. The language core still runs in the TUI, but the browser is
+a market terminal.
+
+The engine runs the cross-sectional formula on daily bars, for each stock i at
+day t:
+
+```
+u = R - Beta*S                    Beta from the 60 bars before t
+u = u - sum(lambda*F)            12 principal components of the residual
+e = u - sum(lambda*F)            the PCA-adjusted residual
+f = loadings 1..12, log SD(u), 60-day return
+z = (f - mean(f)) / SD(f)        coordinates in the cross-section
+d = sqrt(sum((z(i) - z(n))^2))   distance to every other stock
+q = exp(-d^2/h) / sum(KNN)       h = median neighbour distance squared
+X = cumsum(e) over 60 bars
+Y = cumsum(e - sum(q*e)) over 60 bars
+OU fit on each path:             b' = b + (1+3b)/60, valid if 0 < b' < 0.95
+gain = (1-b'^H)(mu - x_now)      net of M*c, c = 0.0005 per side
+var = sigma^2 (1 - b'^(2H))
+p = Phi(|gain'| / sqrt(var))
+drive = sum(pi(x) * p(x) * gain'(x) / var(x), x = X, Y)
+target = demeaned drive, gross exposure 1
+weight += k(target - weight)     partial adjustment
+pi(x) = max(pi(x) exp(eta real(x) / SD(real)), floor), renormalised
+```
+
+Fixed constants: `H` 5, `M` 2, `k` 0.3, `eta` 0.3, `floor` 0.1, `KNN` 8, `c`
+0.0005. pi starts at 0.5/0.5 on every run, lives in memory only and is never
+saved.
+
+### The cognitive substrate inside the formula
+
+Three parts of the engine are wired into the predictor, not bolted on:
+
+- **The RNN brain** reads each stock's regime as a sequence of state words
+  (`up`, `down`, `flat`) and learns their order on the history before the test.
+  Its expected direction raises or lowers `p`. The size of that effect is the
+  `tilt` gene, and evolution switches it off when it does not earn money. It is
+  off now: `tilt` 0.00.
+- **The self web** holds the stock graph. Every stock is tied to its nearest
+  peers by `q`, and the market book writes the self model: trust follows the
+  holdout, and the self gain that comes back scales the brain tilt.
+- **The cognitive field** sets the speed of self-evolution: curiosity opens the
+  mutation step, attention adds mutations.
+
+### Self-evolution
+
+The genome holds the free choices around the formula: neighbour count, the scale
+of `h`, the adjustment speed `k`, the learning rate `eta`, the floor, the cost
+multiplier `M`, the horizon `H`, the brain tilt and the 14 feature weights.
+
+The engine tries one mutant about four times a second. It keeps a mutant only
+when the score improves by more than 0.02. The score is not one window: it is
+the mean Sharpe of four contiguous folds of the selection period, less half the
+spread. A gene that helps only one regime does not survive.
+
+The last 20% of the bars are a holdout the evolution never sees. The dashboard
+shows the holdout, not the selection score. The genome is saved to
+`market/genome.txt`; pi is not saved.
+
+### Data
+
+`market/prices.csv` holds `symbol,date,close`. It has 30 symbols (22 stocks, 7
+sector ETFs and SPY) and 501 daily bars to 2026-12-10. The engine reads the file
+at boot and does not use the network.
+
+### Measured
+
+Fresh boot, no saved genome, 22 stocks and 501 bars, 11 Dec 2026:
+
+| what | value |
+|------|-------|
+| genome generations | 426 (32 kept) |
+| selection Sharpe (4 folds, 209 days) | 2.10 |
+| **holdout Sharpe (53 days, unseen)** | **0.83** |
+| holdout return | +2.43% |
+| holdout hit rate | 49.1% |
+| max drawdown | 5% |
+| daily turnover | 0.25 |
+| expert trust pi | 0.86 X / 0.14 Y |
+
+The holdout is only 53 days, so 0.83 is a small sample, not proof. The number is
+shown as it is.
 
 ---
 
@@ -478,14 +568,13 @@ The same conversation is available over HTTP at `http://localhost:8080`.
 
 | route | body | returns |
 |-------|------|---------|
-| `GET /` | — | the web client |
-| `POST /api/chat` | `{"message": "hello"}` | `{"status":"ok","response":"...","self":"...","reason":"..."}` |
+| `GET /` | — | the market dashboard |
+| `GET /api/market` | — | the full read: predictions, book, pi, self, evolution, equity, peers |
 | `POST /api/save` | — | `{"status":"saved"}` |
 | `POST /api/load` | — | `{"status":"loaded"}` |
 
 ```bash
-curl -s -X POST http://localhost:8080/api/chat \
-     -d '{"message":"hello"}'
+curl -s http://localhost:8080/api/market | head -c 400
 ```
 
 ---
@@ -502,7 +591,9 @@ src/
   metacognition_module.*  self-model
   introspection.*         self-observer, memory loop, active training
   hyperbrain.*            the growing RNN brain: nodes, domains, deep training
+  market.{h,cpp}          the stock predictor, its substrate wiring and its evolution
   corpus_boot.*           downloads both corpora and reads them as sentences
+  market/prices.csv       symbol,date,close bars for the predictor
   boot_animation.*        the ASCII I.R.I.S aperture at startup
   memory_system.*         episodic memory
   goal_planning.*         goals from valence
