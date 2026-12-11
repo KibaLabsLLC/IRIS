@@ -329,6 +329,8 @@ private:
     // The words of this turn's input alone, without memory or observer
     // anchors. Every one of them must get an answer.
     std::vector<std::string> answer_words_;
+    // The subject the question asks about. The reply has to speak about it.
+    std::string topic_;
 
     // The semantic plane: two orthonormal directions and the spread of the
     // tokens around the centre of the plane.

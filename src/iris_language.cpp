@@ -1896,6 +1896,37 @@ std::string Language::respond(const std::string& input, const Percept& percept) 
 
     // A definition I.R.I.S. was told is the direct answer to a definition
     // question: "what is a trombone" after "a trombone means ...".
+    // The subject of the question. This is the word the answer has to speak
+    // about. It is read from the input, not poured into a slot.
+    std::string topic;
+    {
+        static const std::set<std::string> asks = {
+            "what", "who", "whom", "whose", "where", "when", "why", "how",
+            "which", "tell", "explain", "define", "describe", "does", "do",
+            "did", "can", "could", "would", "should", "will", "is", "are",
+            "was", "were", "be", "been", "am", "i", "you", "we", "they",
+            "he", "she", "it", "me", "my", "your", "our", "their", "this",
+            "that", "these", "those", "about", "please", "hello", "hi", "ok",
+            "okay", "let", "us", "say", "give", "make", "any", "some", "more",
+            "most", "there", "here"};
+        std::vector<std::string> content;
+        for (const std::string& w : in_words) {
+            if (w == TURN || asks.count(w) != 0 || isDeterminer(w) || isFunctionWord(w))
+                continue;
+            content.push_back(w);
+        }
+        // "Who wrote Hamlet?" asks about Hamlet, not about the writing. When
+        // the first content word is a verb, the question's subject is the
+        // word that follows it.
+        static const std::set<std::string> acts = {
+            "wrote", "write", "writes", "making", "made", "make", "build",
+            "built", "invented", "discovered", "found", "played", "produced",
+            "directed", "painted", "sang", "composed", "created", "founded"};
+        if (content.size() >= 2 && acts.count(content[0]) != 0) topic = content.back();
+        else if (!content.empty()) topic = content.front();
+    }
+    topic_ = topic;
+
     if (!in_words.empty() && !definitions_.empty()) {
         const std::string& head = in_words.front();
         const bool asking = head == "what" || head == "who" || head == "define" ||
@@ -2067,6 +2098,7 @@ std::string Language::respond(const std::string& input, const Percept& percept) 
     }
     focus_.clear();
     answer_words_.clear();
+    topic_.clear();
 
     std::string reply = realize(best.sentences);
     if (reply.empty()) reply = speak(percept);
@@ -2162,6 +2194,21 @@ Language::Attempt Language::generate(const std::deque<std::string>& open_context
         return 0.0;
     };
 
+    // The place of the question's subject on the plane, so a word beside it
+    // can be told from a word about something else.
+    SemVec topic_sem = zeroVec();
+    bool have_topic = false;
+    if (!topic_.empty()) {
+        auto it = words_.find(topic_);
+        if (it != words_.end()) { topic_sem = unit(it->second.sem); have_topic = true; }
+    }
+    auto beside_topic = [&](const std::string& w) {
+        if (topic_.empty()) return false;
+        if (w == topic_) return true;
+        auto it = words_.find(topic_);
+        return it != words_.end() && it->second.neighbours.count(w) != 0;
+    };
+
     // One path through the sentence: the words so far, the context they make,
     // the prompt words they answered, and the score they have earned.
     struct Beam {
@@ -2181,7 +2228,27 @@ Language::Attempt Language::generate(const std::deque<std::string>& open_context
         for (const Beam& beam : beams) {
             if (beam.done) { next.push_back(beam); continue; }
 
-            const std::vector<Candidate> pool = rank(beam.ctx, aim, 40);
+            std::vector<Candidate> pool = rank(beam.ctx, aim, 40);
+            // The first word of the answer is the subject of the question.
+            // If the pool does not hold it, it is placed in the pool here,
+            // from its own meaning and its own counts.
+            if (beam.words.empty() && !topic_.empty()) {
+                bool present = false;
+                for (const Candidate& c : pool)
+                    if (c.word == topic_) { present = true; break; }
+                auto it = words_.find(topic_);
+                if (!present && it != words_.end()) {
+                    Candidate t;
+                    t.word = topic_;
+                    t.semantic = proximity(it->second.plane, aim_place);
+                    t.cosine = std::max(0.0, dot(unit(it->second.sem), aim));
+                    const double total = unigram_total_ > 0.0 ? unigram_total_ : 1.0;
+                    auto ui = unigram_.find(topic_);
+                    t.prior = ui == unigram_.end() ? 0.0 : ui->second / total;
+                    t.score = 0.30 * t.semantic + 0.10 * t.cosine + 0.10 * t.prior;
+                    pool.push_back(std::move(t));
+                }
+            }
             std::vector<std::pair<double, const Candidate*>> picks;
             picks.reserve(branches * 4);
             for (const Candidate& c : pool) {
@@ -2212,6 +2279,18 @@ Language::Attempt Language::generate(const std::deque<std::string>& open_context
                     cover = std::max(cover, answers(c.word, t));
                 }
                 double s = c.score + 0.55 * cover;
+                // The answer names the subject of the question, and then stays
+                // beside it instead of circling a related topic.
+                // The answer opens with the subject of the question, then
+                // stays beside it.
+                if (c.word == topic_ && beam.words.empty()) s += 1.60;
+                else if (beside_topic(c.word)) s += 0.14;
+                else if (have_topic && !isFunctionWord(c.word) && !isDeterminer(c.word)) {
+                    auto wit = words_.find(c.word);
+                    if (wit != words_.end() &&
+                        dot(unit(wit->second.sem), topic_sem) < 0.10)
+                        s -= 0.12;
+                }
                 // A phrase said in the last replies is a rut, not a thought.
                 if (beam.words.size() >= 2) {
                     const std::string key = beam.words[beam.words.size() - 2] + "\x1f" +
@@ -2227,7 +2306,7 @@ Language::Attempt Language::generate(const std::deque<std::string>& open_context
                     s += 0.06;
                 if (!beam.words.empty() && c.context <= 0.0) s -= 0.30;
                 for (const std::string& w : beam.words)
-                    if (w == c.word) { s -= 0.15; break; }
+                    if (w == c.word) { s -= (c.word == topic_ ? 0.45 : 0.15); break; }
                 if (std::find(recent_subjects_.begin(), recent_subjects_.end(),
                               c.word) != recent_subjects_.end())
                     s -= 0.10;
@@ -2388,7 +2467,13 @@ Language::Attempt Language::generate(const std::deque<std::string>& open_context
     }
     flow = flow_n > 0 ? std::min(1.0, 3.0 * flow / (double)flow_n) : 0.0;
 
+    bool said_topic = topic_.empty();
+    for (const auto& s : sentences)
+        for (const std::string& w : s)
+            if (beside_topic(w)) said_topic = true;
+
     double quality = 0.22 * std::min(1.0, (double)words_count / 30.0) +
+                     0.16 * (said_topic ? 1.0 : 0.0) +
                      0.10 * variety +
                      0.10 * std::min(1.0, (double)content / 10.0) +
                      0.14 * std::min(1.0, (double)on_prompt / 3.0) +
@@ -2396,6 +2481,8 @@ Language::Attempt Language::generate(const std::deque<std::string>& open_context
                      0.26 * flow;
     if (words_count < 12) quality -= 0.25;
     if (words_count > 48) quality -= 0.15;
+    // A reply that never comes near the subject does not answer the question.
+    if (!said_topic) quality -= 0.35;
 
     for (std::size_t i = 0; i < sentences.size(); ++i) {
         std::ostringstream note;

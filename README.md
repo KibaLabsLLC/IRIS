@@ -94,6 +94,20 @@ instead of dissolving into loosely related words.
 
 ### Generating a sentence
 
+**The answer names the subject of the question.** The input is read for the
+word the question is about: `What is a computer?` asks about *computer*,
+`How does the internet work?` about *internet*, `Who wrote Hamlet?` about
+*Hamlet*. The first word of the reply is that subject, and it earns `1.60`
+there. If the subject is not in the candidate pool, it is placed into the pool
+from its own meaning and its own counts. Every other word still comes from the
+search, so the reply stays on the subject instead of circling it.
+
+A content word that sits far from the subject loses `0.12`, and a reply that
+never comes near the subject loses `0.35` of its quality, so it is not the
+attempt that is kept.
+
+For each position the language ranks every word in reach with:
+
 - `0.46` how well it follows the word before it (the trigram, then the bigram,
   interpolated with the bigram and the unigram counts),
 - `0.26` how near it sits to the aim on the semantic plane,
