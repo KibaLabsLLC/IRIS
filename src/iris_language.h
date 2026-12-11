@@ -31,6 +31,7 @@
 #include <array>
 #include <cstdint>
 #include <deque>
+#include <set>
 #include <functional>
 #include <istream>
 #include <map>
@@ -363,6 +364,9 @@ private:
     // Nouns the last few replies used as filler, so a new reply does not
     // repeat them turn after turn.
     std::deque<std::string> recent_subjects_;
+    // Trigrams of the last replies. A phrase the model just used is not said
+    // again, so the search leaves the most likely rut.
+    std::set<std::string> recent_trigrams_;
 };
 
 // Convenience: the one language system.

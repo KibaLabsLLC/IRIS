@@ -191,7 +191,7 @@ void HyperBrain::boot(Language& lang,
                 ++n;
             }
             // One boot must end. The training keeps what it learned.
-            if (n > 180000) break;
+            if (n > 260000) break;
         }
         if (n > 0) stats_.loss = loss / (double)n;
         stats_.epochs = epoch + 1;
@@ -204,7 +204,7 @@ void HyperBrain::boot(Language& lang,
             log(line.str());
         }
         const auto now = std::chrono::steady_clock::now();
-        if (std::chrono::duration<double>(now - t0).count() > 75.0) break;
+        if (std::chrono::duration<double>(now - t0).count() > 95.0) break;
     }
 
     booted_ = true;

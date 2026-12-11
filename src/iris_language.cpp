@@ -2059,9 +2059,7 @@ std::string Language::respond(const std::string& input, const Percept& percept) 
 
     // Integration buys attempts, and so does surprise and curiosity. A flat
     // state tries fewer ways to say the same thing.
-    const int attempts = std::min(6, 3 + (field_.phi > 0.55 ? 1 : 0) +
-                                         (field_.prediction_error > 0.55 ? 1 : 0) +
-                                         (field_.curiosity > 0.55 ? 1 : 0));
+    const int attempts = std::min(3, 2 + (field_.phi > 0.55 ? 1 : 0));
     Attempt best;
     for (int attempt = 0; attempt < attempts; ++attempt) {
         Attempt a = generate(open_context, aim, target_len, percept);
@@ -2104,6 +2102,13 @@ std::string Language::respond(const std::string& input, const Percept& percept) 
     effect_.attempts = attempts;
     effect_.valid = true;
 
+    // Remember the trigrams of this reply, so the next search does not walk
+    // the same phrase again.
+    for (std::size_t i = 0; i + 2 < effect_.words.size(); ++i)
+        recent_trigrams_.insert(effect_.words[i] + "\x1f" + effect_.words[i + 1] +
+                                "\x1f" + effect_.words[i + 2]);
+    while (recent_trigrams_.size() > 240) recent_trigrams_.erase(recent_trigrams_.begin());
+
     // The exchange is linked for the next prompt, but I.R.I.S. does not learn
     // its own wording: a model that echoes itself only ever says one thing.
     linkTurn(trimmed, reply);
@@ -2114,12 +2119,9 @@ Language::Attempt Language::generate(const std::deque<std::string>& open_context
                                     const SemVec& aim, int target_len,
                                     const Percept& percept) {
     Attempt out;
-    int stage = 0;
-    try {
     const Plane aim_place{dot(aim, plane_e1_), dot(aim, plane_e2_)};
 
-    // Sampling follows the substrate: energy, curiosity and doubt widen the
-    // choice, and integration narrows it.
+    // How wide the search is, and how much the substrate lets it wander.
     const double temp = clampd(
         clampd(0.26 + 0.32 * clampd(percept.arousal, 0.0, 1.0) +
                0.18 * clampd(field_.curiosity, 0.0, 1.0) +
@@ -2128,10 +2130,13 @@ Language::Attempt Language::generate(const std::deque<std::string>& open_context
             (self_.valid ? clampd(self_.temperature, 0.6, 1.4) : 1.0),
         0.12, 1.10);
     target_len = std::max(10, std::min(40, target_len));
+    const int max_words = std::min(14, target_len);
+    const int beam_width = 5;
+    const int branches = 4;
 
     // What the prompt asked about. These words are not slots and no sentence
-    // is built around them: they only raise the chance that a word which
-    // answers them is the one the model says next.
+    // is built around them: they only raise the score of a word that answers
+    // them.
     const std::vector<std::string>& answer_source =
         answer_words_.empty() ? focus_ : answer_words_;
     std::vector<std::string> targets;
@@ -2157,156 +2162,158 @@ Language::Attempt Language::generate(const std::deque<std::string>& open_context
         return 0.0;
     };
 
-    std::set<std::string> answered;
-    std::set<std::string> spoken;
-    std::vector<ReasonStep> steps;
-    std::vector<std::vector<std::string>> sentences;
-    std::vector<std::string> sentence;
-    int total = 0;
-    const int max_sentences = 1;
-
-    for (int si = 0; si < max_sentences && total < target_len; ++si) {
-        sentence.clear();
+    // One path through the sentence: the words so far, the context they make,
+    // the prompt words they answered, and the score they have earned.
+    struct Beam {
+        std::vector<std::string> words;
         std::deque<std::string> ctx;
-        if (si == 0) {
-            ctx = open_context;
-        } else {
-            ctx.push_back(TURN);
-        }
-        const int cap_here = std::min(24, target_len - total);
+        std::set<std::string> answered;
+        double score = 0.0;
+        bool done = false;
+    };
+    std::vector<Beam> beams(1);
+    beams[0].ctx = open_context;
 
-        for (int n = 0; n < cap_here; ++n) {
-            // Every word in reach is scored once by geometry, by the
-            // transitions and by the brain. Then one word is drawn. There is
-            // no subject slot, no verb slot and no sentence pattern.
-            stage = 1;
-            std::vector<Candidate> pool = rank(ctx, aim, 60);
-            stage = 2;
-            if (pool.empty()) break;
+    std::normal_distribution<double> jitter(0.0, 1.0);
+    for (int step = 0; step < max_words; ++step) {
+        std::vector<Beam> next;
+        next.reserve(beams.size() * (std::size_t)branches);
+        for (const Beam& beam : beams) {
+            if (beam.done) { next.push_back(beam); continue; }
 
-            struct Pick {
-                std::string word;
-                double score = 0.0;
-                double semantic = 0.0;
-                double context = 0.0;
-                double cover = 0.0;
-            };
-            std::vector<Pick> picks;
-            double top = -1e9;
+            const std::vector<Candidate> pool = rank(beam.ctx, aim, 40);
+            std::vector<std::pair<double, const Candidate*>> picks;
+            picks.reserve(branches * 4);
             for (const Candidate& c : pool) {
                 if (c.word.empty() || c.word == TURN) continue;
-                if (!sentence.empty() && sentence.back() == c.word) continue;
-                if (sentence.size() >= 3) {
-                    const std::string& a = sentence[sentence.size() - 2];
-                    const std::string& b = sentence[sentence.size() - 1];
+                if (!beam.words.empty() && beam.words.back() == c.word) continue;
+                if (beam.words.size() >= 3) {
+                    const std::string& a = beam.words[beam.words.size() - 2];
+                    const std::string& b = beam.words.back();
                     bool repeated = false;
-                    for (std::size_t i = 0; i + 2 < sentence.size(); ++i)
-                        if (sentence[i] == a && sentence[i + 1] == b &&
-                            sentence[i + 2] == c.word) { repeated = true; break; }
+                    for (std::size_t i = 0; i + 2 < beam.words.size(); ++i)
+                        if (beam.words[i] == a && beam.words[i + 1] == b &&
+                            beam.words[i + 2] == c.word) { repeated = true; break; }
                     if (repeated) continue;
                 }
-                // A grammar gate, not a slot: two determiners do not stand
-                // together, and a sentence does not open on a preposition or
-                // a conjunction.
-                if (!sentence.empty() && isDeterminer(sentence.back()) &&
+                // A grammar gate, not a slot: no two determiners in a row and
+                // no sentence that opens on a preposition or a conjunction.
+                if (!beam.words.empty() && isDeterminer(beam.words.back()) &&
                     isDeterminer(c.word)) continue;
-                if (sentence.empty() &&
+                if (beam.words.empty() &&
                     (prepositionSet().count(c.word) != 0 ||
                      conjunctionSet().count(c.word) != 0)) continue;
-                // A possessive of a name ("espn's") is not a word the reply
-                // needs. It is a fragment of a sentence, not of a meaning.
                 if (c.word.size() > 2 && c.word.compare(c.word.size() - 2, 2, "'s") == 0)
                     continue;
 
-                Pick p;
-                p.word = c.word;
-                p.semantic = c.semantic;
-                p.context = c.context;
+                double cover = 0.0;
                 for (const std::string& t : targets) {
-                    if (answered.count(t) != 0) continue;
-                    p.cover = std::max(p.cover, answers(c.word, t));
+                    if (beam.answered.count(t) != 0) continue;
+                    cover = std::max(cover, answers(c.word, t));
                 }
-                // A word of the prompt is on the subject by definition, and
-                // a word that answers a target still open is worth more.
-                p.score = c.score + 0.55 * p.cover;
+                double s = c.score + 0.55 * cover;
+                // A phrase said in the last replies is a rut, not a thought.
+                if (beam.words.size() >= 2) {
+                    const std::string key = beam.words[beam.words.size() - 2] + "\x1f" +
+                                            beam.words.back() + "\x1f" + c.word;
+                    if (recent_trigrams_.count(key) != 0) s -= 0.55;
+                }
                 if (std::find(answer_source.begin(), answer_source.end(), c.word) !=
                     answer_source.end())
-                    p.score += 0.08;
-                if (total < 3 &&
+                    s += 0.22;
+                if (beam.words.size() < 3 &&
                     std::find(answer_source.begin(), answer_source.end(), c.word) !=
                         answer_source.end())
-                    p.score += 0.06;
-                // A word that never followed the last one is a guess. It is
-                // allowed for the opening, but inside a sentence it has to
-                // beat a word that does follow.
-                if (!sentence.empty() && c.context <= 0.0) p.score -= 0.30;
-                if (spoken.count(c.word) != 0) p.score -= 0.15;
+                    s += 0.06;
+                if (!beam.words.empty() && c.context <= 0.0) s -= 0.30;
+                for (const std::string& w : beam.words)
+                    if (w == c.word) { s -= 0.15; break; }
                 if (std::find(recent_subjects_.begin(), recent_subjects_.end(),
                               c.word) != recent_subjects_.end())
-                    p.score -= 0.10;
-                if (!sentence.empty() && isDeterminer(sentence.back()) &&
+                    s -= 0.10;
+                if (!beam.words.empty() && isDeterminer(beam.words.back()) &&
                     !isFunctionWord(c.word))
-                    p.score += 0.10;
-                top = std::max(top, p.score);
-                picks.push_back(p);
+                    s += 0.10;
+                // The substrate adds a little noise, so two searches do not
+                // both walk the same single path.
+                s += temp * 0.04 * jitter(rng_);
+                picks.emplace_back(s, &c);
             }
-            if (picks.empty()) break;
-
-            stage = 3;
-            const double spread = 0.05 + 0.09 * temp;
-            std::vector<double> weight(picks.size(), 0.0);
-            double sum = 0.0;
-            for (std::size_t i = 0; i < picks.size(); ++i) {
-                weight[i] = std::exp((picks[i].score - top) / spread);
-                sum += weight[i];
+            if (picks.empty()) {
+                Beam done = beam;
+                done.done = true;
+                next.push_back(done);
+                continue;
             }
-            std::uniform_real_distribution<double> draw(0.0, sum > 0.0 ? sum : 1.0);
-            double r = draw(rng_);
-            std::size_t pick = 0;
-            for (std::size_t i = 0; i < picks.size(); ++i) {
-                r -= weight[i];
-                if (r <= 0.0) { pick = i; break; }
+            std::sort(picks.begin(), picks.end(),
+                      [](const auto& a, const auto& b) { return a.first > b.first; });
+            const std::size_t keep = std::min<std::size_t>(branches, picks.size());
+            for (std::size_t i = 0; i < keep; ++i) {
+                const Candidate& c = *picks[i].second;
+                Beam grown = beam;
+                grown.words.push_back(c.word);
+                grown.ctx.push_back(c.word);
+                grown.score += picks[i].first;
+                for (const std::string& t : targets)
+                    if (grown.answered.count(t) == 0 && answers(c.word, t) > 0.55)
+                        grown.answered.insert(t);
+                const bool can_end = grown.words.size() >= 8 &&
+                                     endProbability(c.word) > 0.10;
+                if (can_end || (int)grown.words.size() >= max_words) grown.done = true;
+                next.push_back(std::move(grown));
             }
-
-            stage = 4;
-            const std::string word = picks[pick].word;
-            const std::string after = ctx.back();
-            sentence.push_back(word);
-            spoken.insert(word);
-            ctx.push_back(word);
-            total++;
-
-            for (const std::string& t : targets)
-                if (answered.count(t) == 0 && answers(word, t) > 0.55) answered.insert(t);
-
-            std::ostringstream why;
-            why << "word '" << word << "': meaning "
-                << std::fixed << std::setprecision(2) << picks[pick].semantic
-                << ", follows '" << after << "' (" << picks[pick].context << ")";
-            if (picks[pick].cover > 0.0) why << ", answers an input word";
-            steps.push_back(ReasonStep{word, why.str(), picks[pick].score});
-
-            // The corpus decides when a sentence ends: a word that often
-            // closes a sentence can close this one.
-            if (sentence.size() >= 8 && endProbability(word) > 0.10) break;
-            if (endProbability(word) > 0.45) break;
-            if (sentence.size() >= 14) break;
         }
+        // Length normalization keeps the search from always taking the
+        // shortest path out.
+        auto norm = [](const Beam& b) {
+            const double len = std::max<std::size_t>(1, b.words.size());
+            return b.score / std::pow(len, 0.7);
+        };
+        std::sort(next.begin(), next.end(),
+                  [&](const Beam& a, const Beam& b) { return norm(a) > norm(b); });
+        if ((int)next.size() > beam_width) next.resize((std::size_t)beam_width);
+        beams.swap(next);
 
-        // A sentence does not end on glue, and a sentence of one function
-        // word is not kept.
-        while (!sentence.empty() &&
-               (isFunctionWord(sentence.back()) || isDeterminer(sentence.back())))
-            sentence.pop_back();
-        if (sentence.size() < 2) continue;
-        if (sentence.size() == 2 && isFunctionWord(sentence.front())) continue;
-
-        total = 0;
-        for (const auto& s : sentences) total += (int)s.size();
-        total += (int)sentence.size();
-        sentences.push_back(sentence);
-        if (total >= target_len) break;
+        bool all_done = true;
+        for (const Beam& b : beams) all_done = all_done && b.done;
+        if (all_done) break;
     }
+
+    // The best finished path. Flow (how well each word follows the last)
+    // breaks a tie between two paths with the same length.
+    auto flowOf = [&](const Beam& b) {
+        if (b.words.empty()) return 0.0;
+        double flow = 0.0;
+        std::string prev = TURN;
+        for (const std::string& w : b.words) {
+            flow += colloc(prev, w);
+            prev = w;
+        }
+        return flow / (double)b.words.size();
+    };
+    const Beam* best_now = nullptr;
+    double best_mix = -1e18;
+    for (const Beam& b : beams) {
+        const double len = std::max<std::size_t>(1, b.words.size());
+        const double mix = b.score / std::pow(len, 0.7) + 0.6 * flowOf(b);
+        if (mix > best_mix) { best_mix = mix; best_now = &b; }
+    }
+
+    std::vector<std::string> sentence;
+    std::set<std::string> answered;
+    if (best_now != nullptr) {
+        sentence = best_now->words;
+        answered = best_now->answered;
+    }
+    // A sentence does not end on glue, and a sentence of one function word is
+    // not kept.
+    while (!sentence.empty() &&
+           (isFunctionWord(sentence.back()) || isDeterminer(sentence.back())))
+        sentence.pop_back();
+    if (sentence.size() == 2 && isFunctionWord(sentence.front())) sentence.clear();
+
+    std::vector<std::vector<std::string>> sentences;
+    if (!sentence.empty()) sentences.push_back(sentence);
 
     // A reply of one word is still a reply, but only when it carries meaning.
     if (sentences.empty()) {
@@ -2314,8 +2321,24 @@ Language::Attempt Language::generate(const std::deque<std::string>& open_context
         for (const Candidate& c : pool) {
             if (c.word.empty() || c.word == TURN || isFunctionWord(c.word)) continue;
             sentences.push_back({c.word});
-            steps.push_back(ReasonStep{c.word, "the only word the state offered", c.score});
             break;
+        }
+    }
+
+    // The reasoning of the path that was kept: one note per word.
+    std::vector<ReasonStep> steps;
+    if (!sentences.empty()) {
+        std::string prev = TURN;
+        for (const std::string& w : sentences[0]) {
+            const Word* entry = nullptr;
+            auto it = words_.find(w);
+            if (it != words_.end()) entry = &it->second;
+            const double sem = entry == nullptr ? 0.0 : proximity(entry->plane, aim_place);
+            std::ostringstream why;
+            why << "word '" << w << "': meaning " << std::fixed << std::setprecision(2)
+                << sem << ", follows '" << prev << "' (" << colloc(prev, w) << ")";
+            steps.push_back(ReasonStep{w, why.str(), sem});
+            prev = w;
         }
     }
 
@@ -2365,8 +2388,6 @@ Language::Attempt Language::generate(const std::deque<std::string>& open_context
     }
     flow = flow_n > 0 ? std::min(1.0, 3.0 * flow / (double)flow_n) : 0.0;
 
-    // Flow and coverage carry the score: a reply that follows itself and
-    // answers the prompt is worth more than a long list of new words.
     double quality = 0.22 * std::min(1.0, (double)words_count / 30.0) +
                      0.10 * variety +
                      0.10 * std::min(1.0, (double)content / 10.0) +
@@ -2379,7 +2400,7 @@ Language::Attempt Language::generate(const std::deque<std::string>& open_context
     for (std::size_t i = 0; i < sentences.size(); ++i) {
         std::ostringstream note;
         note << "sentence " << (i + 1) << ": " << sentences[i].size()
-             << " words, generated word by word";
+             << " words, from the best of " << beam_width << " search paths";
         out.sentence_steps.push_back(note.str());
     }
 
@@ -2391,17 +2412,12 @@ Language::Attempt Language::generate(const std::deque<std::string>& open_context
     out.temperature = temp;
     {
         std::ostringstream plan;
-        plan << "generated " << words_count << " words in " << sentences.size()
-             << " sentence(s), one word at a time, with no slots and no "
-             << "templates; answered " << answered_count << " of "
-             << targets.size() << " input words";
+        plan << "searched " << beam_width << " paths of " << max_words
+             << " words and kept the best: " << words_count << " words; answered "
+             << answered_count << " of " << targets.size() << " input words";
         out.plan = plan.str();
     }
     return out;
-    } catch (const std::exception& e) {
-        fprintf(stderr, "[generate] stage %d: %s\n", stage, e.what());
-        throw;
-    }
 }
 
 std::string Language::speak(const Percept& percept) {

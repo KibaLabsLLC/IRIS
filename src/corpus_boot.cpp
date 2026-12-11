@@ -22,6 +22,21 @@ const char* const BOOK_PATH = "corpus/book.txt";
 const char* const MODERN_PATH = "corpus/modern.txt";
 const char* const BOOK_URL =
     "https://www.gutenberg.org/files/2701/2701-0.txt";
+// More books, more voices: an American novel, a detective story, a horror
+// story, a comedy of manners and a children's book. The brain learns how
+// English is used across them, not only how one author wrote.
+struct ExtraBook {
+    const char* path;
+    const char* id;
+    const char* name;
+};
+const ExtraBook EXTRA_BOOKS[] = {
+    {"corpus/gatsby.txt", "64317", "gatsby"},
+    {"corpus/sherlock.txt", "1661", "sherlock"},
+    {"corpus/frankenstein.txt", "84", "frankenstein"},
+    {"corpus/pride.txt", "1342", "pride"},
+    {"corpus/alice.txt", "11", "alice"},
+};
 
 // Old forms read wrong in a reply about today.
 const std::set<std::string>& archaic() {
@@ -139,19 +154,37 @@ std::vector<std::vector<std::string>> trainingSentences(
         if (std::system(cmd.c_str()) != 0 && log)
             log("corpus: the modern text did not download, using the built-in text");
     }
+    for (const ExtraBook& b : EXTRA_BOOKS) {
+        if (exists(b.path)) continue;
+        if (log) log(std::string("corpus: downloading ") + b.name);
+        const std::string cmd =
+            std::string("curl -fsSL --max-time 120 -o ") + b.path + " '" +
+            "https://www.gutenberg.org/files/" + b.id + "/" + b.id +
+            "-0.txt' >/dev/null 2>&1";
+        std::system(cmd.c_str());
+    }
 
     std::vector<std::vector<std::string>> out;
     std::set<std::string> seen;
     std::size_t tokens = 0;
 
+    // The modern text comes first, so its words lead the counts, then the
+    // books. A text with no header (the modern one) passes through unchanged.
     std::string modern = readAll(MODERN_PATH);
-    std::string book = readAll(BOOK_PATH);
-    stripBookHeader(book);
-
     if (!modern.empty())
         addText(modern, out, tokens, max_tokens, seen);
-    if (!book.empty() && tokens < max_tokens)
-        addText(book, out, tokens, max_tokens, seen);
+    for (const char* path : {BOOK_PATH}) {
+        std::string text = readAll(path);
+        stripBookHeader(text);
+        if (!text.empty() && tokens < max_tokens)
+            addText(text, out, tokens, max_tokens, seen);
+    }
+    for (const ExtraBook& b : EXTRA_BOOKS) {
+        if (tokens >= max_tokens) break;
+        std::string text = readAll(b.path);
+        stripBookHeader(text);
+        if (!text.empty()) addText(text, out, tokens, max_tokens, seen);
+    }
 
     if (out.empty()) {
         if (log) log("corpus: no file on disk, training on the built-in corpus");

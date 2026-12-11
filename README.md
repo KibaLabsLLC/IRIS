@@ -94,11 +94,24 @@ instead of dissolving into loosely related words.
 
 ### Generating a sentence
 
-There are no slots and no sentence templates. A reply is built one word at a
-time, from the turn marker until a word that tends to end a sentence, or until
-14 words. The reply is planned from the state: `12 + 8·φ + 6·|valence|` words,
-at least 10 and at most 40. One reply is one sentence. A second attempt starts
-only when the first produced nothing.
+- `0.46` how well it follows the word before it (the trigram, then the bigram,
+  interpolated with the bigram and the unigram counts),
+- `0.26` how near it sits to the aim on the semantic plane,
+- `0.06` the angle to the aim in the full semantic space,
+- `0.10` association with the prompt,
+- `0.05` how often the language uses the word at all,
+- `0.10` to `0.24` the RNN brain's next-token score (set by phi),
+- `0.55` when the word answers an input word still open.
+
+A word that never followed the last one loses `0.30`, unless it is the first
+word. A word of the prompt earns `0.22`. A three-word phrase used in the last
+replies loses `0.55`, so the search leaves the most likely rut. The substrate
+adds a little noise to the branches (arousal, curiosity, doubt, phi), so two
+searches do not walk the same path.
+
+Each reply is generated **two or three times** and the attempt that reads best
+is kept. An attempt is scored by its length, variety, content, how many input
+words it answered, and its flow (how well each word follows the word before it).
 
 For each position the language ranks every word in reach with:
 
@@ -129,10 +142,10 @@ The plan line reports the result, for example `answered 6 of 8 input words`.
 Function words (`the`, `is`, `you`) carry the grammar and need no answer of
 their own.
 
-The candidates are sampled from a softmax over the best of the pool, so I.R.I.S
-is not deterministic. A small grammar gate stops two determiners in a row, a
-sentence that opens on a preposition or a conjunction, a repeated three-word
-phrase, and a possessive of a name (`espn's`). The end of a sentence is read
+The paths are pruned, not sampled from a softmax, so I.R.I.S is close to
+deterministic for a given state. A small grammar gate stops two determiners in
+a row, a sentence that opens on a preposition or a conjunction, a repeated
+three-word phrase, and a possessive of a name (`espn's`). The end of a sentence is read
 from the corpus, not from a pattern.
 question.
 
@@ -214,13 +227,16 @@ no transformer in the reply path.
   predicts its own words worst, split along the semantic plane. It is wired to
   its parent and to the three nearest nodes, and it trains on the recent text
   before it is used. The graph stops at 256 nodes.
-- **Deep training at boot.** Both corpora are downloaded once into `corpus/`
-  (the book and the modern text) and read as long sentences, up to 220,000
-  words. The graph runs each sentence word by word, carries its state forward
-  and trains every position against the word that follows. Six epochs, up to
-  180,000 positions each, with a ceiling of 75 seconds. On this machine that
-  is 1.03 million positions in 48 seconds, and a boot of about 54 seconds
-  with the corpora already on disk.
+- **Deep training at boot.** The texts are downloaded once into `corpus/`:
+  the modern text, *Moby-Dick*, *The Great Gatsby*, *The Hound of the
+  Baskervilles*, *Frankenstein*, *Pride and Prejudice* and *Alice in
+  Wonderland*. They are read as long sentences, up to 500,000 words. The graph
+  runs each sentence word by word, carries its state forward and trains every
+  position against the word that follows. Six epochs, up to 260,000 positions
+  each, with a ceiling of 95 seconds. On this machine that is 1.45 million
+  positions in 62 seconds, and a boot of about 66 seconds with the texts
+  already on disk. The extra books matter: the reply gets its grammar from
+  several voices, not from one author.
 - **Geometry, not attention.** The language core scores a candidate by how
   near it sits to the aim on the plane and in the projected space. The brain
   adds its prediction through the same 16-wide projection.
