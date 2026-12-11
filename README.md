@@ -219,11 +219,22 @@ for a word through the semantic embedding, when one exists.
 
 ## The cognitive substrate in every pathway
 
-[`src/cognition_bridge.{h,cpp}`](src/cognition_bridge.h) reads the live substrate
-into one `CognitiveField` before a reply, and writes the reply back after it. The
-field holds `valence`, `arousal`, `phi`, `attention`, `workspace`, `qualia`,
-`certainty`, `goal`, `trust`, `memory`, `prediction_error`, `curiosity`,
-`dominance`, and the anchors that working memory is holding.
+[`src/cognition_bridge.{h,cpp}`](src/cognition_bridge.h) publishes the substrate
+as one `CognitiveField`. The tick owns the substrate: it applies the replies that
+came back, reads the state into the field and publishes it (`publish`). A request
+reads that finished field (`snapshot`), so it never walks the live structures
+while the tick is writing them. A reply's effect is handed to the tick
+(`commit`), never applied by the request that made it. The field holds
+`valence`, `arousal`, `phi`, `attention`, `workspace`, `qualia`, `certainty`,
+`goal`, `trust`, `memory`, `prediction_error`, `curiosity`, `dominance`, and the
+anchors that working memory is holding.
+
+The substrate saturates: integration sits at 0.99, certainty moves between 0.968
+and 0.985. A raw copy of those numbers puts every gain at the same place near 1,
+so the language chooses every reply the same way. Each channel is therefore
+rescaled around the value it is meaningful at, by the band it actually moves in,
+with headroom at both ends. A channel that never moves sits at the middle, where
+it belongs. The API shows the rescaled field.
 
 | pathway | reads from the field |
 |---|---|
@@ -251,7 +262,10 @@ After the reply, `commit` writes the effect back:
 - the words of the reply enter the sensory window that the field reads.
 
 The API returns `field` and `effect` with every reply, so the substrate is
-visible on each turn.
+visible on each turn. The field is the snapshot the tick published, so an effect
+shows on the next tick, about 100 ms later. Replies run to 16-20 tokens when the
+prompt and the workspace give it something to say: each open input noun takes a
+clause of its own, then up to two workspace nouns, then the system's own view.
 
 ---
 

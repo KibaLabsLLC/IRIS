@@ -9918,7 +9918,7 @@ string generateResponse(const string& input) {
     // global workspace, qualia, goals, the self-model and the drives all take
     // part in every word that follows.
     try {
-        const iris::CognitiveField field = iris::cognition::read();
+        const iris::CognitiveField field = iris::cognition::snapshot();
         iris::language().setCognitiveField(field);
         iris::TransformerCore::get().setCognition(field.phi, field.valence, field.trust,
                                                   field.prediction_error);
@@ -14506,7 +14506,7 @@ int main(){
                         iris::Observer::get().feedBack(iris::language());
                     } catch(...) {}
                     try {
-                        const iris::CognitiveField field = iris::cognition::read();
+                        const iris::CognitiveField field = iris::cognition::snapshot();
                         iris::language().setCognitiveField(field);
                         iris::TransformerCore::get().setCognition(field.phi, field.valence,
                                                                   field.trust, field.prediction_error);
@@ -14522,6 +14522,11 @@ int main(){
                         }
                     } catch(...) {}
                 }
+
+                // The tick owns the substrate. It applies the replies that
+                // came back and publishes one finished field, so a request
+                // thread never reads a half-written state.
+                try { iris::cognition::publish(); } catch(...) {}
 
                 if(S.dialog_timer > 0) S.dialog_timer--;
                 S.g++;

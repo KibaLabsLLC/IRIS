@@ -118,7 +118,7 @@ HttpResponse AGI_API::handle_chat(const HttpRequest& req) {
         std::string sanitized = sanitize_output(raw_response);
         
         const iris::TransformerStats ts = iris::TransformerCore::get().stats();
-        const iris::CognitiveField fld = iris::cognition::read();
+        const iris::CognitiveField fld = iris::cognition::snapshot();
         const iris::ReplyEffect eff = iris::language().lastEffect();
         std::ostringstream oss;
         oss << "{\"status\":\"ok\",\"response\":\"" << json_escape(sanitized)

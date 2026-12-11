@@ -156,7 +156,8 @@ const std::set<std::string>& prepositionSet() {
         "into", "over", "under", "between", "through", "after", "before",
         "against", "without", "along", "around", "near", "behind", "beside",
         "across", "during", "toward", "towards", "than", "off", "onto", "upon",
-        "up", "down", "out", "away", "back", "like", "despite", "within"};
+        "up", "down", "out", "away", "back", "like", "despite", "within",
+        "until", "since", "beyond", "among", "except"};
     return s;
 }
 
@@ -204,7 +205,8 @@ const std::set<std::string>& adverbSet() {
         "only", "just", "also", "still", "again", "never", "always", "almost",
         "enough", "already", "soon", "later", "today", "yesterday", "tomorrow",
         "really", "perhaps", "maybe", "often", "sometimes", "together", "slowly",
-        "quietly", "gently", "carefully", "plainly", "honestly", "truly"};
+        "quietly", "gently", "carefully", "plainly", "honestly", "truly", "too",
+        "quite", "rather", "nearly", "hardly", "twice"};
     return s;
 }
 
@@ -374,7 +376,8 @@ std::string articleFor(const std::string& w) {
 
 std::string finiteVerb(const std::string& verb, const std::string& subject) {
     const bool first = (subject == "i");
-    const bool plural = isPluralSubject(subject) || subject == "you";
+    const bool plural =
+        isPluralSubject(subject) || looksPlural(subject) || subject == "you";
     if (verb == "be") return first ? "am" : (plural ? "are" : "is");
     if (verb == "have") return (first || plural) ? "have" : "has";
     if (verb == "do") return (first || plural) ? "do" : "does";
@@ -2057,13 +2060,13 @@ std::string Language::respond(const std::string& input, const Percept& percept) 
     // The plan length comes from the substrate: integration and feeling add
     // words, an open goal adds words, a strong experience adds words, and
     // doubt takes them away.
-    int target_len = 10 + (int)std::lround(
-        6.0 * clampd(percept.phi, 0.0, 1.0) +
-        5.0 * std::fabs(clampd(percept.valence, -1.0, 1.0)) +
-        5.0 * clampd(field_.goal, 0.0, 1.0) +
-        4.0 * clampd(field_.qualia, 0.0, 1.0) -
-        4.0 * (1.0 - clampd(field_.certainty, 0.0, 1.0)));
-    target_len = std::max(8, std::min(28, target_len));
+    int target_len = 18 + (int)std::lround(
+        9.0 * clampd(percept.phi, 0.0, 1.0) +
+        7.0 * std::fabs(clampd(percept.valence, -1.0, 1.0)) +
+        6.0 * clampd(field_.goal, 0.0, 1.0) +
+        5.0 * clampd(field_.qualia, 0.0, 1.0) -
+        5.0 * (1.0 - clampd(field_.certainty, 0.0, 1.0)));
+    target_len = std::max(14, std::min(44, target_len));
 
     focus_ = in_words;
     answer_words_ = in_words;
@@ -2082,8 +2085,8 @@ std::string Language::respond(const std::string& input, const Percept& percept) 
     // Integration buys attempts, and so does surprise and curiosity. A flat
     // state tries fewer ways to say the same thing.
     const int attempts = std::min(6, 3 + (field_.phi > 0.55 ? 1 : 0) +
-                                         (field_.prediction_error > 0.35 ? 1 : 0) +
-                                         (field_.curiosity > 0.70 ? 1 : 0));
+                                         (field_.prediction_error > 0.55 ? 1 : 0) +
+                                         (field_.curiosity > 0.55 ? 1 : 0));
     Attempt best;
     for (int attempt = 0; attempt < attempts; ++attempt) {
         Attempt a = composeFluent(open_context, aim, target_len, percept);
@@ -2428,13 +2431,13 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
     // choice, and integration narrows it, because a whole state already knows
     // what it means.
     const double temp = clampd(
-        clampd(0.20 + 0.28 * clampd(percept.arousal, 0.0, 1.0) +
-               0.14 * clampd(field_.curiosity, 0.0, 1.0) +
-               0.16 * (1.0 - clampd(field_.certainty, 0.0, 1.0)) -
-               0.12 * clampd(field_.phi, 0.0, 1.0), 0.16, 0.85) *
+        clampd(0.26 + 0.32 * clampd(percept.arousal, 0.0, 1.0) +
+               0.18 * clampd(field_.curiosity, 0.0, 1.0) +
+               0.18 * (1.0 - clampd(field_.certainty, 0.0, 1.0)) -
+               0.14 * clampd(field_.phi, 0.0, 1.0), 0.15, 0.95) *
             (self_.valid ? clampd(self_.temperature, 0.6, 1.4) : 1.0),
-        0.18, 1.10);
-    target_len = std::max(9, std::min(26, target_len));
+        0.12, 1.10);
+    target_len = std::max(14, std::min(40, target_len));
 
     std::set<std::string> used;
     std::vector<ReasonStep> steps;
@@ -2541,9 +2544,9 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
     }
     // How many words of the input the reply chases comes from attention and
     // from how much the workspace is holding.
-    const int target_cap = std::max(4, std::min(8,
-        4 + (int)std::lround(2.0 * clampd(field_.attention, 0.0, 1.0) +
-                             2.0 * clampd(field_.workspace, 0.0, 1.0))));
+    const int target_cap = std::max(6, std::min(12,
+        6 + (int)std::lround(3.0 * clampd(field_.attention, 0.0, 1.0) +
+                             3.0 * clampd(field_.workspace, 0.0, 1.0))));
     if ((int)answer_targets.size() > target_cap) answer_targets.resize((std::size_t)target_cap);
 
     std::map<std::string, bool> answered;
@@ -2925,15 +2928,29 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
     std::string unused_noun;
     for (const std::string& n : prompt_nouns)
         if (n != subject && used.count(n) == 0) { unused_noun = n; break; }
+    // With no second prompt noun, a noun on the workspace can carry the
+    // second clause: it is what the system is thinking about right now.
+    if (unused_noun.empty())
+        for (const std::string& a : field_.anchors)
+            if (a != subject && isNounWord(a) && used.count(a) == 0) {
+                unused_noun = a;
+                break;
+            }
 
 
     // A second clause is only added when it carries a noun of the input that
     // the first clause has not used yet. A clause with no new input in it is
     // only a filler, and a short clean sentence reads better than filler.
-    if ((int)first.size() <= 13 && !unused_noun.empty()) {
+    if ((int)first.size() <= 20 && !unused_noun.empty()) {
         subject2 = unused_noun;
         second = buildClause(subject2, true);
         if (second.size() < 3) second.clear();
+    }
+    // With no new noun to build on, the reply does not stop at one short
+    // clause: the system adds what it makes of the prompt, in its own voice.
+    if (second.empty() && (int)first.size() < 12) {
+        std::vector<std::string> s2 = buildClause("i", false);
+        if (s2.size() >= 4 && s2 != first) second = std::move(s2);
     }
 
     const int total_words = (int)first.size() + (int)second.size();
@@ -2967,18 +2984,37 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
     {
         int total_now = 0;
         for (const auto& s : sentences) total_now += (int)s.size();
-        int extra_count = 0;
-        for (const std::string& t : answer_targets) {
-            if (extra_count >= 2) break;
-            if (answered[t] || t == subject) continue;
-            if (!isNounWord(t)) continue;
-            std::vector<std::string> clause = buildClause(t, true);
+
+        // Each open input noun is a clause of its own. After those, a noun the
+        // workspace is holding right now can carry one, but only a word the
+        // language has already used with an article: a word that has never
+        // stood behind "the" is not a noun, and a clause built on it is filler
+        // rather than an answer. No noun already spoken is used twice, so the
+        // longer reply keeps moving instead of going round.
+        std::vector<std::pair<std::string, bool>> extra_subjects;  // word, workspace
+        for (const std::string& t : answer_targets)
+            if (!answered[t] && t != subject && isNounWord(t) && used.count(t) == 0)
+                extra_subjects.emplace_back(t, false);
+        for (const std::string& a : field_.anchors) {
+            if (a == subject || used.count(a) != 0 || !isNounWord(a)) continue;
+            if (colloc("the", a) <= 0.0 && colloc("a", a) <= 0.0) continue;
+            bool seen = false;
+            for (const auto& e : extra_subjects) seen = seen || e.first == a;
+            if (seen) continue;
+            extra_subjects.emplace_back(a, true);
+        }
+
+        int target_used = 0, workspace_used = 0;
+        for (const auto& e : extra_subjects) {
+            if (e.second ? workspace_used >= 2 : target_used >= 3) continue;
+            if (total_now + 3 > 40) break;
+            std::vector<std::string> clause = buildClause(e.first, true);
             if (clause.size() < 3) continue;
-            if (total_now + (int)clause.size() > 32) break;
+            if (total_now + (int)clause.size() > 40) break;
             total_now += (int)clause.size();
             sentences.push_back(std::move(clause));
-            answered[t] = true;
-            ++extra_count;
+            answered[e.first] = true;
+            if (e.second) ++workspace_used; else ++target_used;
         }
     }
 
@@ -3029,14 +3065,14 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
     }
     flow = flow_n > 0 ? std::min(1.0, 3.0 * flow / (double)flow_n) : 0.0;
 
-    double quality = 0.26 * std::min(1.0, (double)words_count / 14.0) +
+    double quality = 0.26 * std::min(1.0, (double)words_count / 34.0) +
                      0.18 * variety +
-                     0.12 * std::min(1.0, (double)content / 6.0) +
-                     0.14 * std::min(1.0, (double)on_prompt / 2.0) +
+                     0.12 * std::min(1.0, (double)content / 10.0) +
+                     0.14 * std::min(1.0, (double)on_prompt / 3.0) +
                      0.16 * coverage +
                      0.14 * flow;
-    if (words_count < 8) quality -= 0.25;
-    if (words_count > 26) quality -= 0.15;
+    if (words_count < 12) quality -= 0.25;
+    if (words_count > 48) quality -= 0.15;
 
     for (std::size_t i = 0; i < sentences.size(); ++i) {
         std::string head_word;
@@ -3075,7 +3111,7 @@ std::string Language::speak(const Percept& percept) {
 
     SemVec aim = stateVector(percept);
     std::deque<std::string> context{TURN};
-    Attempt best = composeFluent(context, aim, 10, percept);
+    Attempt best = composeFluent(context, aim, 18, percept);
 
     last_plan_ = best.plan;
     token_reasoning_ = best.token_steps;

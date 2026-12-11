@@ -9,9 +9,13 @@
 // attempts, the sampling temperature, the number of input words it chases, the
 // transformer weight and the weight of the input's own words.
 //
-// After the reply, the effect is written back: the words enter working memory,
-// the reply becomes a quale, feeling, goals, the world model, the self-model,
-// the drives and the emotional state all move. No pathway is one-way.
+// One thread owns the substrate: the tick. The tick publishes a finished field,
+// and a request reads that snapshot. No request thread ever walks the live
+// structures while the tick is writing them.
+//
+// After the reply, the effect is handed back and the tick applies it: the
+// words enter working memory, the reply becomes a quale, feeling, goals, the
+// world model, the self-model, the drives and the emotional state all move.
 #ifndef IRIS_COGNITION_BRIDGE_H
 #define IRIS_COGNITION_BRIDGE_H
 
@@ -22,10 +26,17 @@
 namespace iris {
 namespace cognition {
 
-// Read the live substrate into one field. Thread-safe.
-CognitiveField read();
+// The tick thread only: apply the replies that came back since the last call,
+// then read the substrate into one field and publish it. Thread-safe.
+void publish();
 
-// Write a reply back into the substrate. Thread-safe.
+// Any thread: the field the tick published last. Its channels are rescaled
+// against their own recent range, so a channel that sits near its ceiling
+// still carries information.
+CognitiveField snapshot();
+
+// Any thread: hand a reply's effect to the tick. The effect is applied by the
+// next publish(), never by the request that made it.
 void commit(const ReplyEffect& effect);
 
 // One line that reports the field, for the screen and the API.

@@ -1,4 +1,4 @@
-// cognition_bridge.cpp — read the substrate, write the reply back
+// cognition_bridge.cpp — publish the substrate, hand the reply back
 //
 // I.R.I.S. (Intelligent Reasoning Integration System) by Kiba Labs, LLC
 #include "cognition_bridge.h"
@@ -24,13 +24,28 @@ namespace {
 
 std::mutex bridge_mutex;
 
+// The field the tick built last, and the replies waiting for it.
+CognitiveField g_snapshot;
+bool g_have_snapshot = false;
+std::vector<ReplyEffect> g_pending;
+
 double clamp01(double v) { return v < 0.0 ? 0.0 : (v > 1.0 ? 1.0 : v); }
 
 double clampSigned(double v) { return v < -1.0 ? -1.0 : (v > 1.0 ? 1.0 : v); }
 
-std::string lower(std::string s) {
-    for (char& c : s) c = (char)std::tolower((unsigned char)c);
-    return s;
+// Rescale one channel around the value it is meaningful at.
+//
+// Most channels of the substrate live in a narrow band near their ceiling:
+// certainty moves between 0.968 and 0.985, integration stays at 0.99. A plain
+// copy of the raw number puts every gain at the same place near 1, so the
+// gains stop telling the language anything and every reply is chosen the same
+// way. Each channel is therefore centred on the value it is meaningful at and
+// stretched by the band it moves in, so 0.968 and 0.985 are as far apart as
+// 0.3 and 0.7. The output keeps headroom at both ends, so a channel that moves
+// a lot never pins a gain at 0 or 1.
+double stretch(double raw, double centre, double width) {
+    const double x = clamp01(raw);
+    return clamp01(0.5 + 0.5 * std::tanh((x - centre) / std::max(0.005, width)));
 }
 
 // The strength of the experience the system is holding right now.
@@ -69,16 +84,14 @@ bool wordlike(const std::string& w) {
     return true;
 }
 
-}  // namespace
+std::string lower(std::string s) {
+    for (char& c : s) c = (char)std::tolower((unsigned char)c);
+    return s;
+}
 
-CognitiveField read() {
-    std::lock_guard<std::mutex> lock(bridge_mutex);
-
-    CognitiveField f;
-    f.valence = clampSigned(S.current_valence);
-    f.arousal = clamp01(HB_RXR1::aro_in);
-    f.phi = clamp01(consciousness.phi_value);
-    f.attention = clamp01(S.attention_focus);
+// Read the live substrate into one field. The caller holds bridge_mutex.
+void buildLocked(CognitiveField& f) {
+    f = CognitiveField{};
 
     const double wm_load =
         WM.capacity > 0
@@ -86,20 +99,41 @@ CognitiveField read() {
                       (2.0 * (double)WM.capacity))
             : 0.0;
 
-    f.workspace = clamp01(0.55 * clamp01(consciousness.global_workspace_capacity) +
-                          0.45 * wm_load);
-    f.qualia = qualiaStrength();
-    f.certainty = clamp01(0.5 * clamp01(S.metacognition.confidence_calibration) +
-                          0.5 * (1.0 - clamp01(S.metacognition.uncertainty_estimation)));
-    f.goal = goalPressure();
-    f.trust = clamp01(0.5 * clamp01(S.metacognition.self_awareness_level) +
-                      0.5 * clamp01(S.metacognition.confidence_calibration));
-    f.memory = clamp01(0.5 * wm_load +
-                       0.5 * clamp01((double)S.episodic_memory.size() / 256.0));
-    f.prediction_error =
+    const double raw_workspace =
+        0.55 * clamp01(consciousness.global_workspace_capacity) + 0.45 * wm_load;
+    const double raw_certainty =
+        0.5 * clamp01(S.metacognition.confidence_calibration) +
+        0.5 * (1.0 - clamp01(S.metacognition.uncertainty_estimation));
+    const double raw_trust =
+        0.5 * clamp01(S.metacognition.self_awareness_level) +
+        0.5 * clamp01(S.metacognition.confidence_calibration);
+    const double raw_memory =
+        0.5 * wm_load + 0.5 * clamp01((double)S.episodic_memory.size() / 256.0);
+    const double raw_error =
         clamp01(world_model.prediction_error + S.learning_signal.prediction_error);
-    f.curiosity = clamp01(S.learning_signal.curiosity_bonus);
-    f.dominance = clamp01(S.emotional_system.dominance);
+
+    // Integration is one number pinned near its ceiling, so the field reads
+    // the live binding as well: how much the workspace holds and how strong
+    // the current experience is. Those do move, and they are what integration
+    // means here.
+    const double raw_phi = clamp01(0.45 * clamp01(consciousness.phi_value) +
+                                   0.35 * wm_load + 0.20 * qualiaStrength());
+
+    // Feeling keeps its sign; every other channel is rescaled around the value
+    // it is meaningful at, by the band it actually moves in.
+    f.valence = clampSigned(S.current_valence);
+    f.arousal = stretch(HB_RXR1::aro_in, 0.10, 0.10);
+    f.phi = stretch(raw_phi, 0.72, 0.10);
+    f.attention = stretch(S.attention_focus, 0.95, 0.15);
+    f.workspace = stretch(raw_workspace, 0.55, 0.15);
+    f.qualia = stretch(qualiaStrength(), 0.85, 0.08);
+    f.certainty = stretch(raw_certainty, 0.95, 0.04);
+    f.goal = stretch(goalPressure(), 0.75, 0.07);
+    f.trust = stretch(raw_trust, 0.95, 0.04);
+    f.memory = stretch(raw_memory, 0.20, 0.15);
+    f.prediction_error = stretch(raw_error, 0.12, 0.04);
+    f.curiosity = stretch(S.learning_signal.curiosity_bonus, 0.45, 0.06);
+    f.dominance = stretch(S.emotional_system.dominance, 0.95, 0.20);
 
     // What the workspace is holding is what the next sentence can lean on.
     std::vector<std::pair<double, std::string>> live;
@@ -118,13 +152,10 @@ CognitiveField read() {
     }
 
     f.valid = true;
-    return f;
 }
 
-void commit(const ReplyEffect& e) {
-    if (!e.valid) return;
-    std::lock_guard<std::mutex> lock(bridge_mutex);
-
+// Write one reply back into the substrate. The caller holds bridge_mutex.
+void applyLocked(const ReplyEffect& e) {
     // 1. The words just said enter working memory. What was already there
     // fades a little, so the workspace reflects current thought and not the
     // whole hour.
@@ -226,6 +257,34 @@ void commit(const ReplyEffect& e) {
     consciousness.conscious_cycles++;
     S.metacognitive_awareness =
         clamp01(0.95 * S.metacognitive_awareness + 0.05 * e.quality);
+}
+
+}  // namespace
+
+void publish() {
+    std::lock_guard<std::mutex> lock(bridge_mutex);
+
+    // A reply made since the last tick changes the substrate now, on the
+    // thread that owns it.
+    for (const ReplyEffect& e : g_pending) applyLocked(e);
+    g_pending.clear();
+
+    buildLocked(g_snapshot);
+    g_snapshot.valid = true;
+    g_have_snapshot = true;
+}
+
+CognitiveField snapshot() {
+    std::lock_guard<std::mutex> lock(bridge_mutex);
+    if (!g_have_snapshot) return CognitiveField{};  // neutral until the first tick
+    return g_snapshot;
+}
+
+void commit(const ReplyEffect& e) {
+    if (!e.valid) return;
+    std::lock_guard<std::mutex> lock(bridge_mutex);
+    g_pending.push_back(e);
+    if (g_pending.size() > 16) g_pending.erase(g_pending.begin());
 }
 
 std::string report(const CognitiveField& f) {
