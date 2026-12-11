@@ -402,7 +402,7 @@ void MemoryLoop::clear() {
 }
 
 void MemoryLoop::save(std::ostream& out) const {
-    out << "MEMV1\n";
+    out << "MEMV2\n";
     out << episodes_.size() << '\n';
     out << std::setprecision(17);
     for (const Episode& e : episodes_) {
@@ -419,7 +419,7 @@ void MemoryLoop::save(std::ostream& out) const {
 
 bool MemoryLoop::load(std::istream& in) {
     std::string line;
-    if (!std::getline(in, line) || line.rfind("MEMV1", 0) != 0) return false;
+    if (!std::getline(in, line) || line.rfind("MEMV2", 0) != 0) return false;
 
     std::size_t n = 0;
     if (std::getline(in, line)) {

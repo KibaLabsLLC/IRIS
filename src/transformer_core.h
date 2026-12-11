@@ -10,11 +10,16 @@
 //     branch computed in parallel on the same input,
 //   * 245 dense SwiGLU activation layers in total: 100 hidden layers carry
 //     two, the other 45 carry one,
-//   * semantic geometry: every token embedding is the word's 32-dimensional
-//     semantic vector, and attention adds a semantic-plane term,
+//   * 128 dense ReLU activation layers, one on each of the first 128 hidden
+//     layers, so 373 dense layers run in total,
+//   * every dense layer is about 128k weights wide (SwiGLU 1360, ReLU 2048),
+//   * semantic geometry: every token embedding is the word's 2048-dimensional
+//     semantic vector, projected into the 32-wide working state, and attention
+//     adds a semantic-plane term,
 //   * semantic shape: the distribution of a vector across its bands and its
 //     roughness are compared, and that shape score is part of the next-word
-//     score.
+//     score,
+//   * a 1024-token context window (CONTEXT_WINDOW in iris_language.h).
 //
 // The deep stack is a fixed geometric map. The output head learns online from
 // the transitions I.R.I.S. observes, so the prediction improves while it runs.
@@ -49,10 +54,16 @@ struct TransformerStats {
     std::uint64_t attentionBranches = 0;
     std::uint64_t feedforwardBranches = 0;
     std::uint64_t denseActivations = 0;
+    std::uint64_t reluActivations = 0;
     std::uint64_t learnSteps = 0;
     std::uint64_t cacheHits = 0;
     double lastForwardMs = 0.0;
 };
+
+// The transformer works in a 32-wide state. Word vectors are 2048 wide
+// (SEM_DIM); a fixed projection connects the two, so the 145 layers stay
+// affordable on one machine.
+constexpr int TRANSFORMER_DIM = 32;
 
 // One token for the transformer. The cos/sin pairs are the RoPE rotations
 // for this position.
@@ -61,8 +72,9 @@ struct RoPEToken {
     int id = 0;
     int position = 0;
     SemVec embedding{};
-    std::array<double, SEM_DIM / 2> cos{};
-    std::array<double, SEM_DIM / 2> sin{};
+    std::array<double, TRANSFORMER_DIM> model{};
+    std::array<double, TRANSFORMER_DIM / 2> cos{};
+    std::array<double, TRANSFORMER_DIM / 2> sin{};
     TransformerShape shape{};
 };
 
@@ -70,11 +82,16 @@ class TransformerCore {
 public:
     // The requested architecture.
     static constexpr int HIDDEN_LAYERS = 145;
-    static constexpr int DENSE_ACTIVATION_LAYERS = 245;
+    static constexpr int SWIGLU_LAYERS = 245;
+    static constexpr int RELU_LAYERS = 128;
+    static constexpr int DENSE_ACTIVATION_LAYERS = SWIGLU_LAYERS + RELU_LAYERS;
     static constexpr int HEADS = 4;
-    static constexpr int HEAD_DIM = SEM_DIM / HEADS;
-    static constexpr int FFN_HIDDEN = 64;
-    static constexpr int MAX_CONTEXT = 24;
+    static constexpr int HEAD_DIM = TRANSFORMER_DIM / HEADS;
+    // Each dense layer holds about 128k weights:
+    //   SwiGLU: 3 x 32 x 1360 = 130,560
+    //   ReLU:   2 x 32 x 2048 = 131,072
+    static constexpr int SWIGLU_HIDDEN = 1360;
+    static constexpr int RELU_HIDDEN = 2048;
 
     static TransformerCore& get();
 
@@ -98,12 +115,15 @@ public:
     bool load(std::istream& in);
 
 private:
-    static constexpr int MAT32 = SEM_DIM * SEM_DIM;
-    static constexpr int MAT64 = FFN_HIDDEN * SEM_DIM;
+    static constexpr int MAT32 = TRANSFORMER_DIM * TRANSFORMER_DIM;
+    static constexpr int MAT_SWIGLU = SWIGLU_HIDDEN * TRANSFORMER_DIM;
+    static constexpr int MAT_RELU = RELU_HIDDEN * TRANSFORMER_DIM;
+    static constexpr int MAT_PROJ = SEM_DIM * TRANSFORMER_DIM;
 
     struct Mat32 { std::array<double, MAT32> w{}; };
-    struct Mat64x32 { std::array<double, MAT64> w{}; };
-    struct Mat32x64 { std::array<double, MAT64> w{}; };
+    struct MatSwiGLU { std::array<double, MAT_SWIGLU> w{}; };
+    struct MatRelu { std::array<double, MAT_RELU> w{}; };
+    struct MatProj { std::array<double, MAT_PROJ> w{}; };
 
     struct Head {
         Mat32 q, k, v;  // each used as HEAD_DIM x SEM_DIM
@@ -113,13 +133,17 @@ private:
         Mat32 o;
         int ffn_start = 0;
         int ffn_count = 1;
+        int relu_start = 0;
+        int relu_count = 0;
     };
     struct FeedForward {
-        Mat64x32 w1, w3;
-        Mat32x64 w2;
+        MatSwiGLU w1, w3, w2;
+    };
+    struct ReluLayer {
+        MatRelu w1, w2;
     };
     struct Forward {
-        SemVec state{};
+        std::array<double, TRANSFORMER_DIM> state{};
         SemVec predicted{};
         TransformerShape shape{};
     };
@@ -127,9 +151,12 @@ private:
     TransformerCore();
     void initWeights();
 
-    SemVec attention(const SemVec& state, const std::vector<RoPEToken>& tokens,
-                     int layer) const;
-    SemVec feedforward(const SemVec& state, int layer) const;
+    std::array<double, TRANSFORMER_DIM> project(const SemVec& embedding) const;
+    std::array<double, TRANSFORMER_DIM> attention(
+        const std::array<double, TRANSFORMER_DIM>& state,
+        const std::vector<RoPEToken>& tokens, int layer) const;
+    std::array<double, TRANSFORMER_DIM> feedforward(
+        const std::array<double, TRANSFORMER_DIM>& state, int layer) const;
     Forward forward(const std::vector<RoPEToken>& tokens);
 
     std::string cacheKey(const std::deque<std::string>& context) const;
@@ -137,7 +164,9 @@ private:
 
     std::vector<Layer> layers_;
     std::vector<FeedForward> ffn_;
-    Mat32 out_head_;
+    std::vector<ReluLayer> relu_;
+    MatProj proj_;
+    MatProj out_head_;
 
     mutable std::mutex mutex_;
     std::map<std::string, Forward> cache_;

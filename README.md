@@ -30,21 +30,21 @@ when it stays on that subject.
 
 ### 1. A semantic vector and its plane
 
-Every word carries a **32-dimensional semantic vector** (`SEM_DIM = 32`). It is
-not its spelling and it is not typed in by hand: it is learned from the words
-this word has been seen next to.
+Every word carries a **2048-dimensional semantic vector** (`SEM_DIM = 2048`).
+It is not its spelling and it is not typed in by hand: it is learned from the
+words this word has been seen next to.
 
 - the co-occurrence counts of a word are weighted with **PPMI** (positive
   pointwise mutual information), so frequent but meaningless pairs do not count,
-- those weights are folded into 32 dimensions with **random indexing**, a sparse
-  random projection that keeps a few ±1 entries per context feature; this is how
-  the space can still be built from a few hundred words,
+- those weights are folded into 2048 dimensions with **random indexing**, a
+  sparse random projection that keeps a few ±1 entries per context feature;
+  this is how the space can still be built from a few hundred words,
 - the vectors are unit-normalised, so two words can be compared with a cosine.
 
 The space is then flattened onto its **principal 2-D plane**, found with power
 iteration on the vector covariance. Every word is **grounded to a nearby place on
 that plane**: the plane component of its vector, keeping a 10% residual so the
-full 32 dimensions still count. Words are placed beside each other by meaning,
+full 2048 dimensions still count. Words are placed beside each other by meaning,
 not by spelling:
 
 | pair | plane distance |
@@ -136,15 +136,23 @@ that scores what comes next.
 
 - **Heads and depth.** 145 hidden layers. Every layer has an attention branch
   and a feedforward branch, computed **in parallel on the same input**.
-- **245 dense activation layers.** The first 100 hidden layers carry two SwiGLU
+- **245 SwiGLU dense layers.** The first 100 hidden layers carry two SwiGLU
   feedforward layers and the other 45 carry one: `100 × 2 + 45 × 1 = 245`.
+- **128 ReLU dense layers.** Each of the first 128 hidden layers carries one
+  ReLU layer, so the model runs `245 + 128 = 373` dense layers.
+- **About 128k weights per dense layer.** A SwiGLU layer is `3 × 32 × 1360`
+  (130,560 weights). A ReLU layer is `2 × 32 × 2048` (131,072 weights). The
+  dense stack holds about 48.8 million weights.
 - **RoPE tokenizer.** The tokenizer turns words into tokens and gives every
   position a rotation. Attention reads order from those rotations, not from a
   position table.
-- **SwiGLU.** Every dense layer is `down(swish(up(x)) * gate(x))`.
-- **Semantic geometry.** A token embedding is the word's 32-dimensional
-  semantic vector. The attention adds the semantic-plane term of the context
-  to its own score.
+- **SwiGLU.** A SwiGLU layer is `down(swish(up(x)) * gate(x))`. A ReLU layer
+  is `down(relu(up(x)))`.
+- **Semantic geometry.** A token embedding is the word's 2048-dimensional
+  semantic vector. A fixed projection carries it into the 32-wide working
+  state, so the 145 layers stay affordable. The attention adds the
+  semantic-plane term of the context to its own score.
+- **Context window.** `CONTEXT_WINDOW = 1024` words of history.
 - **Semantic shape.** A vector is described by eight band energies, a radius,
   an angle and a roughness. The next-word score uses the shape match as one
   of its three terms: meaning, shape, and fit with the context.

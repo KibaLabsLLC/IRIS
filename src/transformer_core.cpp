@@ -18,14 +18,37 @@ double clampd(double v, double lo, double hi) {
     return v < lo ? lo : (v > hi ? hi : v);
 }
 
-double dot32(const SemVec& a, const SemVec& b) {
+constexpr int MD = TRANSFORMER_DIM;
+using ModelVec = std::array<double, MD>;
+
+double dotSem(const SemVec& a, const SemVec& b) {
     double s = 0.0;
     for (int d = 0; d < SEM_DIM; ++d) s += a[d] * b[d];
     return s;
 }
 
+double dotModel(const ModelVec& a, const ModelVec& b) {
+    double s = 0.0;
+    for (int d = 0; d < MD; ++d) s += a[(std::size_t)d] * b[(std::size_t)d];
+    return s;
+}
+
 SemVec unitize(const SemVec& a) {
     SemVec out = a;
+    double n = 0.0;
+    for (double v : out) n += v * v;
+    n = std::sqrt(n);
+    if (n < 1e-12) {
+        out.fill(0.0);
+        out[0] = 1.0;
+        return out;
+    }
+    for (double& v : out) v /= n;
+    return out;
+}
+
+ModelVec unitModel(const ModelVec& a) {
+    ModelVec out = a;
     double n = 0.0;
     for (double v : out) n += v * v;
     n = std::sqrt(n);
@@ -64,13 +87,18 @@ int wordId(const std::string& word) {
 }
 
 // A vector's shape: eight band energies and a roughness. This is the part
-// of meaning that survives when two words are used the same way.
-TransformerShape shapeFrom(const SemVec& v) {
+// of meaning that survives when two words are used the same way. It works on
+// 2048-wide word vectors and on the 32-wide working state alike.
+template <std::size_t N>
+TransformerShape shapeFrom(const std::array<double, N>& v) {
     TransformerShape s;
+    const std::size_t per = N / 8;
     double total = 0.0;
     for (int band = 0; band < 8; ++band) {
         double e = 0.0;
-        for (int d = band * 4; d < band * 4 + 4 && d < SEM_DIM; ++d)
+        const std::size_t begin = (std::size_t)band * per;
+        const std::size_t end = begin + per;
+        for (std::size_t d = begin; d < end && d < N; ++d)
             e += v[d] * v[d];
         s.bands[(std::size_t)band] = e;
         total += e;
@@ -108,32 +136,65 @@ double shapeSim(const TransformerShape& a, const TransformerShape& b) {
                   0.0, 1.0);
 }
 
-void matVec32(const std::array<double, SEM_DIM * SEM_DIM>& w, int rows, int cols,
-              const SemVec& x, double* out) {
+void matVecModel(const std::array<double, MD * MD>& w, int rows,
+                 const ModelVec& x, double* out) {
     for (int r = 0; r < rows; ++r) {
         double s = 0.0;
-        const std::size_t base = (std::size_t)r * (std::size_t)cols;
-        for (int c = 0; c < cols; ++c) s += w[base + (std::size_t)c] * x[(std::size_t)c];
+        const std::size_t base = (std::size_t)r * MD;
+        for (int c = 0; c < MD; ++c) s += w[base + (std::size_t)c] * x[(std::size_t)c];
         out[r] = s;
     }
 }
 
-void matVec64to32(const std::array<double, 64 * SEM_DIM>& w,
-                  const std::array<double, 64>& x, double* out) {
+void matVecProj(const std::array<double, SEM_DIM * MD>& w,
+                const ModelVec& x, double* out) {
     for (int r = 0; r < SEM_DIM; ++r) {
         double s = 0.0;
-        const std::size_t base = (std::size_t)r * 64;
-        for (int c = 0; c < 64; ++c) s += w[base + (std::size_t)c] * x[(std::size_t)c];
+        const std::size_t base = (std::size_t)r * MD;
+        for (int c = 0; c < MD; ++c) s += w[base + (std::size_t)c] * x[(std::size_t)c];
         out[r] = s;
     }
 }
 
-void matVec32to64(const std::array<double, 64 * SEM_DIM>& w,
-                  const SemVec& x, double* out) {
-    for (int r = 0; r < 64; ++r) {
+constexpr int FF = TransformerCore::SWIGLU_HIDDEN;
+constexpr int RF = TransformerCore::RELU_HIDDEN;
+
+void matVecFFtoModel(const std::array<double, FF * MD>& w,
+                     const std::array<double, FF>& x, double* out) {
+    for (int r = 0; r < MD; ++r) {
         double s = 0.0;
-        const std::size_t base = (std::size_t)r * SEM_DIM;
-        for (int c = 0; c < SEM_DIM; ++c) s += w[base + (std::size_t)c] * x[(std::size_t)c];
+        const std::size_t base = (std::size_t)r * FF;
+        for (int c = 0; c < FF; ++c) s += w[base + (std::size_t)c] * x[(std::size_t)c];
+        out[r] = s;
+    }
+}
+
+void matVecModelToFF(const std::array<double, FF * MD>& w,
+                     const ModelVec& x, double* out) {
+    for (int r = 0; r < FF; ++r) {
+        double s = 0.0;
+        const std::size_t base = (std::size_t)r * MD;
+        for (int c = 0; c < MD; ++c) s += w[base + (std::size_t)c] * x[(std::size_t)c];
+        out[r] = s;
+    }
+}
+
+void matVecReluToModel(const std::array<double, RF * MD>& w,
+                       const std::array<double, RF>& x, double* out) {
+    for (int r = 0; r < MD; ++r) {
+        double s = 0.0;
+        const std::size_t base = (std::size_t)r * RF;
+        for (int c = 0; c < RF; ++c) s += w[base + (std::size_t)c] * x[(std::size_t)c];
+        out[r] = s;
+    }
+}
+
+void matVecModelToRelu(const std::array<double, RF * MD>& w,
+                       const ModelVec& x, double* out) {
+    for (int r = 0; r < RF; ++r) {
+        double s = 0.0;
+        const std::size_t base = (std::size_t)r * MD;
+        for (int c = 0; c < MD; ++c) s += w[base + (std::size_t)c] * x[(std::size_t)c];
         out[r] = s;
     }
 }
@@ -164,8 +225,9 @@ TransformerCore::TransformerCore() {
 }
 
 void TransformerCore::initWeights() {
-    static constexpr int total_ffn = DENSE_ACTIVATION_LAYERS;
+    static constexpr int total_ffn = SWIGLU_LAYERS;
     int used = 0;
+    int relu_used = 0;
 
     layers_.resize((std::size_t)HIDDEN_LAYERS);
     for (int l = 0; l < HIDDEN_LAYERS; ++l) {
@@ -174,24 +236,28 @@ void TransformerCore::initWeights() {
         const bool double_layer = l < 100;  // 100 * 2 + 45 * 1 = 245
         layer.ffn_count = double_layer ? 2 : 1;
         used += layer.ffn_count;
+        // 128 ReLU layers, one on each of the first 128 hidden layers.
+        layer.relu_start = relu_used;
+        layer.relu_count = l < RELU_LAYERS ? 1 : 0;
+        relu_used += layer.relu_count;
 
         std::uint64_t seed = 0xC0FFEEull + (std::uint64_t)l * 7919ull;
         for (int h = 0; h < HEADS; ++h) {
             Head& head = layer.heads[(std::size_t)h];
             const int slot = h * HEAD_DIM;
             for (int r = 0; r < HEAD_DIM; ++r) {
-                for (int c = 0; c < SEM_DIM; ++c) {
+                for (int c = 0; c < MD; ++c) {
                     const double base = (c == slot + r) ? 0.62 : 0.0;
-                    const std::size_t idx = (std::size_t)r * SEM_DIM + (std::size_t)c;
+                    const std::size_t idx = (std::size_t)r * MD + (std::size_t)c;
                     head.q.w[idx] = base + 0.035 * rnd(seed);
                     head.k.w[idx] = base + 0.035 * rnd(seed);
                     head.v.w[idx] = base + 0.035 * rnd(seed);
                 }
             }
         }
-        for (int r = 0; r < SEM_DIM; ++r)
-            for (int c = 0; c < SEM_DIM; ++c) {
-                const std::size_t idx = (std::size_t)r * SEM_DIM + (std::size_t)c;
+        for (int r = 0; r < MD; ++r)
+            for (int c = 0; c < MD; ++c) {
+                const std::size_t idx = (std::size_t)r * MD + (std::size_t)c;
                 layer.o.w[idx] = (r == c ? 0.55 : 0.0) + 0.025 * rnd(seed);
             }
     }
@@ -205,18 +271,45 @@ void TransformerCore::initWeights() {
         for (double& w : f.w2.w) w = 0.055 * rnd(seed);
     }
 
+    relu_.resize((std::size_t)RELU_LAYERS);
+    for (int i = 0; i < RELU_LAYERS; ++i) {
+        ReluLayer& r = relu_[(std::size_t)i];
+        std::uint64_t seed = 0x3E1A5ull + (std::uint64_t)i * 15485863ull;
+        for (double& w : r.w1.w) w = 0.055 * rnd(seed);
+        for (double& w : r.w2.w) w = 0.055 * rnd(seed);
+    }
+
+    // Fixed projection from the 2048-wide word vector into the working state.
+    {
+        std::uint64_t seed = 0x9A7E21ull;
+        for (double& w : proj_.w) w = 0.03 * rnd(seed);
+    }
+
+    // The output head maps the 32-wide state back to a 2048-wide vector.
     std::uint64_t seed = 0x515151ull;
     for (int r = 0; r < SEM_DIM; ++r)
-        for (int c = 0; c < SEM_DIM; ++c) {
-            const std::size_t idx = (std::size_t)r * SEM_DIM + (std::size_t)c;
+        for (int c = 0; c < MD; ++c) {
+            const std::size_t idx = (std::size_t)r * MD + (std::size_t)c;
             out_head_.w[idx] = (r == c ? 0.90 : 0.0) + 0.03 * rnd(seed);
         }
 }
 
+ModelVec TransformerCore::project(const SemVec& embedding) const {
+    ModelVec out{};
+    for (int c = 0; c < MD; ++c) {
+        double s = 0.0;
+        for (int r = 0; r < SEM_DIM; ++r)
+            s += proj_.w[(std::size_t)r * MD + (std::size_t)c] *
+                 embedding[(std::size_t)r];
+        out[(std::size_t)c] = s;
+    }
+    return unitModel(out);
+}
+
 std::vector<RoPEToken> TransformerCore::tokenize(const std::vector<std::string>& words) const {
     std::vector<RoPEToken> tokens;
-    const std::size_t start = words.size() > (std::size_t)MAX_CONTEXT
-                                  ? words.size() - (std::size_t)MAX_CONTEXT : 0;
+    const std::size_t start = words.size() > (std::size_t)CONTEXT_WINDOW
+                                  ? words.size() - (std::size_t)CONTEXT_WINDOW : 0;
     tokens.reserve(words.size() - start);
     for (std::size_t i = start; i < words.size(); ++i) {
         RoPEToken t;
@@ -224,13 +317,14 @@ std::vector<RoPEToken> TransformerCore::tokenize(const std::vector<std::string>&
         t.id = wordId(words[i]);
         t.position = (int)tokens.size();
         t.embedding = Language::get().semanticOf(words[i]);
+        t.model = project(t.embedding);
         t.shape = shapeFrom(t.embedding);
 
         // RoPE for this position. Every pair of dimensions turns by its own
         // frequency, so the attention reads the order of the tokens.
-        for (int k = 0; k < SEM_DIM / 2; ++k) {
+        for (int k = 0; k < MD / 2; ++k) {
             const double theta = (double)t.position /
-                std::pow(ROPE_BASE, (2.0 * (double)k) / (double)SEM_DIM);
+                std::pow(ROPE_BASE, (2.0 * (double)k) / (double)MD);
             t.cos[(std::size_t)k] = std::cos(theta);
             t.sin[(std::size_t)k] = std::sin(theta);
         }
@@ -239,18 +333,18 @@ std::vector<RoPEToken> TransformerCore::tokenize(const std::vector<std::string>&
     return tokens;
 }
 
-SemVec TransformerCore::attention(const SemVec& state,
-                                  const std::vector<RoPEToken>& tokens,
-                                  int layer_index) const {
+ModelVec TransformerCore::attention(const ModelVec& state,
+                                    const std::vector<RoPEToken>& tokens,
+                                    int layer_index) const {
     const Layer& layer = layers_[(std::size_t)layer_index];
     const TransformerShape state_shape = shapeFrom(state);
     const RoPEToken& last = tokens.back();
 
-    std::array<double, SEM_DIM> concat{};
+    std::array<double, MD> concat{};
     for (int h = 0; h < HEADS; ++h) {
         const Head& head = layer.heads[(std::size_t)h];
         std::array<double, HEAD_DIM> q{};
-        matVec32(head.q.w, HEAD_DIM, SEM_DIM, state, q.data());
+        matVecModel(head.q.w, HEAD_DIM, state, q.data());
         applyRope(q.data(), HEAD_DIM, last, h * (HEAD_DIM / 2));
 
         std::vector<double> scores(tokens.size(), 0.0);
@@ -259,15 +353,15 @@ SemVec TransformerCore::attention(const SemVec& state,
         for (std::size_t t = 0; t < tokens.size(); ++t) {
             std::array<double, HEAD_DIM> k{};
             std::array<double, HEAD_DIM> v{};
-            matVec32(head.k.w, HEAD_DIM, SEM_DIM, tokens[t].embedding, k.data());
-            matVec32(head.v.w, HEAD_DIM, SEM_DIM, tokens[t].embedding, v.data());
+            matVecModel(head.k.w, HEAD_DIM, tokens[t].model, k.data());
+            matVecModel(head.v.w, HEAD_DIM, tokens[t].model, v.data());
             applyRope(k.data(), HEAD_DIM, tokens[t], h * (HEAD_DIM / 2));
 
             double score = 0.0;
             for (int d = 0; d < HEAD_DIM; ++d) score += q[(std::size_t)d] * k[(std::size_t)d];
             score /= std::sqrt((double)HEAD_DIM);
             // Semantic geometry and semantic shape both join the attention.
-            score += 0.35 * std::max(0.0, dot32(tokens[t].embedding, state));
+            score += 0.35 * std::max(0.0, dotModel(tokens[t].model, state));
             score += 0.25 * shapeSim(tokens[t].shape, state_shape);
             scores[t] = score;
             best = std::max(best, score);
@@ -290,32 +384,46 @@ SemVec TransformerCore::attention(const SemVec& state,
         }
     }
 
-    SemVec out{};
-    matVec32(layer.o.w, SEM_DIM, SEM_DIM, concat, out.data());
-    return unitize(out);
+    ModelVec out{};
+    matVecModel(layer.o.w, MD, concat, out.data());
+    return unitModel(out);
 }
 
-SemVec TransformerCore::feedforward(const SemVec& state, int layer_index) const {
+ModelVec TransformerCore::feedforward(const ModelVec& state, int layer_index) const {
     const Layer& layer = layers_[(std::size_t)layer_index];
-    SemVec branch = state;
+    ModelVec branch = state;
 
     for (int k = 0; k < layer.ffn_count; ++k) {
         const FeedForward& f = ffn_[(std::size_t)(layer.ffn_start + k)];
-        std::array<double, 64> h1{};
-        std::array<double, 64> h3{};
-        matVec32to64(f.w1.w, branch, h1.data());
-        matVec32to64(f.w3.w, branch, h3.data());
+        std::array<double, FF> h1{};
+        std::array<double, FF> h3{};
+        matVecModelToFF(f.w1.w, branch, h1.data());
+        matVecModelToFF(f.w3.w, branch, h3.data());
 
-        std::array<double, 64> gate{};
-        for (int i = 0; i < 64; ++i)
+        std::array<double, FF> gate{};
+        for (int i = 0; i < FF; ++i)
             gate[(std::size_t)i] = swish(h1[(std::size_t)i]) * h3[(std::size_t)i];
 
-        std::array<double, SEM_DIM> out{};
-        matVec64to32(f.w2.w, gate, out.data());
+        ModelVec out{};
+        matVecFFtoModel(f.w2.w, gate, out.data());
 
-        for (int d = 0; d < SEM_DIM; ++d)
+        for (int d = 0; d < MD; ++d)
             branch[(std::size_t)d] = 0.94 * branch[(std::size_t)d] + 0.35 * out[(std::size_t)d];
-        branch = unitize(branch);
+        branch = unitModel(branch);
+    }
+
+    for (int k = 0; k < layer.relu_count; ++k) {
+        const ReluLayer& r = relu_[(std::size_t)(layer.relu_start + k)];
+        std::array<double, RF> h{};
+        matVecModelToRelu(r.w1.w, branch, h.data());
+        for (double& v : h) v = std::max(0.0, v);
+
+        ModelVec out{};
+        matVecReluToModel(r.w2.w, h, out.data());
+
+        for (int d = 0; d < MD; ++d)
+            branch[(std::size_t)d] = 0.94 * branch[(std::size_t)d] + 0.35 * out[(std::size_t)d];
+        branch = unitModel(branch);
     }
     return branch;
 }
@@ -325,28 +433,29 @@ TransformerCore::Forward TransformerCore::forward(const std::vector<RoPEToken>& 
     if (tokens.empty()) {
         result.state.fill(0.0);
         result.state[0] = 1.0;
-        result.predicted = result.state;
+        result.predicted.fill(0.0);
+        result.predicted[0] = 1.0;
         result.shape = shapeFrom(result.predicted);
         return result;
     }
 
     // The opening state is the recent context, weighted toward the end.
-    SemVec state{};
+    ModelVec state{};
     double weight = 0.0;
     for (std::size_t i = 0; i < tokens.size(); ++i) {
         const double w = 1.0 / (1.0 + 0.18 * (double)(tokens.size() - 1 - i));
-        for (int d = 0; d < SEM_DIM; ++d)
-            state[(std::size_t)d] += w * tokens[i].embedding[(std::size_t)d];
+        for (int d = 0; d < MD; ++d)
+            state[(std::size_t)d] += w * tokens[i].model[(std::size_t)d];
         weight += w;
     }
     if (weight > 1e-12)
         for (double& v : state) v /= weight;
-    state = unitize(state);
+    state = unitModel(state);
 
     const auto begin = std::chrono::steady_clock::now();
 
     for (int l = 0; l < HIDDEN_LAYERS; ++l) {
-        SemVec attn{}, ffn{};
+        ModelVec attn{}, ffn{};
 
         // Attention and feedforward read the same state at the same time.
 #ifdef _OPENMP
@@ -362,17 +471,17 @@ TransformerCore::Forward TransformerCore::forward(const std::vector<RoPEToken>& 
         ffn = feedforward(state, l);
 #endif
 
-        for (int d = 0; d < SEM_DIM; ++d)
+        for (int d = 0; d < MD; ++d)
             state[(std::size_t)d] = 0.70 * state[(std::size_t)d] +
                                     0.30 * attn[(std::size_t)d] +
                                     0.30 * ffn[(std::size_t)d];
-        state = unitize(state);
+        state = unitModel(state);
     }
 
     result.state = state;
     result.predicted = unitize([&]() {
         SemVec p{};
-        matVec32(out_head_.w, SEM_DIM, SEM_DIM, state, p.data());
+        matVecProj(out_head_.w, state, p.data());
         return p;
     }());
     result.shape = shapeFrom(result.predicted);
@@ -383,13 +492,14 @@ TransformerCore::Forward TransformerCore::forward(const std::vector<RoPEToken>& 
     stats_.attentionBranches += HIDDEN_LAYERS;
     stats_.feedforwardBranches += HIDDEN_LAYERS;
     stats_.denseActivations += DENSE_ACTIVATION_LAYERS;
+    stats_.reluActivations += RELU_LAYERS;
     return result;
 }
 
 std::string TransformerCore::cacheKey(const std::deque<std::string>& context) const {
     std::string key;
-    const std::size_t start = context.size() > (std::size_t)MAX_CONTEXT
-                                  ? context.size() - (std::size_t)MAX_CONTEXT : 0;
+    const std::size_t start = context.size() > (std::size_t)CONTEXT_WINDOW
+                                  ? context.size() - (std::size_t)CONTEXT_WINDOW : 0;
     for (std::size_t i = start; i < context.size(); ++i) {
         if (!key.empty()) key.push_back('\x1f');
         key += context[i];
@@ -419,7 +529,7 @@ double TransformerCore::score(const std::deque<std::string>& context,
 
     const SemVec v = Language::get().semanticOf(word);
     const TransformerShape candidate_shape = shapeFrom(v);
-    const double meaning = std::max(0.0, dot32(unitize(v), it->second.predicted));
+    const double meaning = std::max(0.0, dotSem(unitize(v), it->second.predicted));
     const double shape = shapeSim(candidate_shape, it->second.shape);
 
     // How close the candidate is to the context it would answer.
@@ -428,7 +538,7 @@ double TransformerCore::score(const std::deque<std::string>& context,
         const SemVec e = Language::get().semanticOf(w);
         for (int d = 0; d < SEM_DIM; ++d) centre[(std::size_t)d] += e[(std::size_t)d];
     }
-    const double align = std::max(0.0, dot32(unitize(v), unitize(centre)));
+    const double align = std::max(0.0, dotSem(unitize(v), unitize(centre)));
 
     const double raw = 0.50 * meaning + 0.30 * shape + 0.20 * align;
     return clampd(0.5 + 0.5 * std::tanh(2.2 * (raw - 0.33)), 0.0, 1.0);
@@ -451,7 +561,7 @@ void TransformerCore::learn(const std::vector<std::string>& context,
 
     const SemVec target = unitize(Language::get().semanticOf(next));
     SemVec prediction{};
-    matVec32(out_head_.w, SEM_DIM, SEM_DIM, f.state, prediction.data());
+    matVecProj(out_head_.w, f.state, prediction.data());
 
     double denom = 0.0;
     for (double v : f.state) denom += v * v;
@@ -460,8 +570,8 @@ void TransformerCore::learn(const std::vector<std::string>& context,
     const double rate = 0.015;
     for (int r = 0; r < SEM_DIM; ++r) {
         const double error = target[(std::size_t)r] - prediction[(std::size_t)r];
-        for (int c = 0; c < SEM_DIM; ++c) {
-            double& w = out_head_.w[(std::size_t)r * SEM_DIM + (std::size_t)c];
+        for (int c = 0; c < MD; ++c) {
+            double& w = out_head_.w[(std::size_t)r * MD + (std::size_t)c];
             w += rate * error * f.state[(std::size_t)c] / denom;
             w = clampd(w, -1.5, 1.5);
         }
@@ -486,13 +596,13 @@ TransformerStats TransformerCore::stats() const {
 
 void TransformerCore::save(std::ostream& out) const {
     std::lock_guard<std::mutex> lock(mutex_);
-    out << "TRFV1\n";
+    out << "TRFV2\n";
     out << stats_.learnSteps << '\n';
     out << std::setprecision(17);
     for (int r = 0; r < SEM_DIM; ++r) {
-        for (int c = 0; c < SEM_DIM; ++c) {
+        for (int c = 0; c < MD; ++c) {
             if (c) out << ' ';
-            out << out_head_.w[(std::size_t)r * SEM_DIM + (std::size_t)c];
+            out << out_head_.w[(std::size_t)r * MD + (std::size_t)c];
         }
         out << '\n';
     }
@@ -503,7 +613,11 @@ bool TransformerCore::load(std::istream& in) {
     std::lock_guard<std::mutex> lock(mutex_);
 
     std::string line;
-    if (!std::getline(in, line) || line.rfind("TRFV1", 0) != 0) return false;
+    if (!std::getline(in, line) || line.rfind("TRFV2", 0) != 0) {
+        // Old or unknown block: drop it, then skip to its end.
+        while (std::getline(in, line) && line != "TRF_END") {}
+        return false;
+    }
 
     std::uint64_t steps = 0;
     if (std::getline(in, line)) {
@@ -511,21 +625,30 @@ bool TransformerCore::load(std::istream& in) {
         is >> steps;
     }
 
-    Mat32 loaded{};
-    int count = 0;
-    bool ended = false;
-    while (std::getline(in, line)) {
-        if (line == "TRF_END") { ended = true; break; }
+    MatProj loaded{};
+    int rows = 0;
+    while (rows < SEM_DIM && std::getline(in, line)) {
+        if (line == "TRF_END") break;
         std::istringstream is(line);
+        int cols = 0;
         double value = 0.0;
-        while (count < MAT32 && (is >> value)) loaded.w[(std::size_t)count++] = value;
+        while (cols < MD && (is >> value))
+            loaded.w[(std::size_t)rows * MD + (std::size_t)cols++] = value;
+        if (cols != MD) break;
+        ++rows;
     }
 
-    if (count != MAT32) return false;
+    if (rows != SEM_DIM) {
+        while (std::getline(in, line) && line != "TRF_END") {}
+        return false;
+    }
+    while (std::getline(in, line)) {
+        if (line == "TRF_END") break;
+    }
+
     out_head_ = loaded;
     stats_.learnSteps = steps;
     clearCache();
-    (void)ended;
     return true;
 }
 

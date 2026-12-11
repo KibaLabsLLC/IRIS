@@ -42,10 +42,10 @@
 namespace iris {
 
 // Semantic vector resolution.
-constexpr int SEM_DIM = 32;
+constexpr int SEM_DIM = 2048;
 
 // How many words of history the engine holds and conditions on.
-constexpr int CONTEXT_WINDOW = 5;
+constexpr int CONTEXT_WINDOW = 1024;
 
 // How far either side of a word its neighbours are counted.
 constexpr int COOC_WINDOW = 4;

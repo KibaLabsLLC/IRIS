@@ -125,9 +125,16 @@ HttpResponse AGI_API::handle_chat(const HttpRequest& req) {
             << "\",\"transformer\":{\"hidden_layers\":"
             << iris::TransformerCore::HIDDEN_LAYERS
             << ",\"dense_layers\":" << iris::TransformerCore::DENSE_ACTIVATION_LAYERS
+            << ",\"swiglu_layers\":" << iris::TransformerCore::SWIGLU_LAYERS
+            << ",\"relu_layers\":" << iris::TransformerCore::RELU_LAYERS
+            << ",\"embed_dim\":" << iris::SEM_DIM
+            << ",\"model_dim\":" << iris::TRANSFORMER_DIM
+            << ",\"context_window\":" << iris::CONTEXT_WINDOW
             << ",\"forwards\":" << ts.forwards
             << ",\"attention_branches\":" << ts.attentionBranches
             << ",\"feedforward_branches\":" << ts.feedforwardBranches
+            << ",\"dense_activations\":" << ts.denseActivations
+            << ",\"relu_activations\":" << ts.reluActivations
             << ",\"learn_steps\":" << ts.learnSteps << "}}";
         resp.body = oss.str();
     } catch (const std::exception& e) {

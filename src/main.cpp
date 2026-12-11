@@ -14306,15 +14306,9 @@ int main(){
                 auto it = token_concept_embedding_map.find(word);
                 if(it == token_concept_embedding_map.end()) return false;
                 const vector<double>& emb = it->second.embedding;
-                if(emb.size() < (size_t)iris::SEM_DIM) return false;
+                if(emb.empty()) return false;
                 for(int k = 0; k < iris::SEM_DIM; ++k) {
-                    double v = 0.0;
-                    size_t n = 0;
-                    for(size_t d = (size_t)k; d < emb.size(); d += (size_t)iris::SEM_DIM) {
-                        v += emb[d];
-                        n++;
-                    }
-                    v = n ? v / (double)n : 0.0;
+                    const double v = emb[(size_t)k % emb.size()];
                     out[k] = (k % 2 == 0) ? v : -v;
                 }
                 return true;
@@ -14334,7 +14328,12 @@ int main(){
             boot_ok(("Transformer online — " +
                      to_string(iris::TransformerCore::HIDDEN_LAYERS) + " hidden layers, " +
                      to_string(iris::TransformerCore::DENSE_ACTIVATION_LAYERS) +
-                     " dense activation layers").c_str());
+                     " dense activation layers (" +
+                     to_string(iris::TransformerCore::SWIGLU_LAYERS) + " SwiGLU + " +
+                     to_string(iris::TransformerCore::RELU_LAYERS) + " ReLU), " +
+                     to_string(iris::SEM_DIM) + "-wide word vectors, " +
+                     to_string(iris::TRANSFORMER_DIM) + "-wide state, " +
+                     to_string(iris::CONTEXT_WINDOW) + "-token context").c_str());
             boot_ok(("I.R.I.S language core online — " +
                      to_string(iris::language().lexiconSize()) + " words").c_str());
         } catch(const exception& e) {
