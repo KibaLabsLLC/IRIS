@@ -92,49 +92,48 @@ A word with no occurrence after the current context is only allowed in when its
 meaning is very close to the target, which keeps a long sentence grammatical
 instead of dissolving into loosely related words.
 
-### Longer sentences
+### Generating a sentence
 
-The reply is planned from the state: `12 + 8·φ + 6·|valence|` words, at least 10
-and at most 26, with no sentence longer than 14 words and no more than two
-sentences. A sentence ends where sentences tend to end in the language seen so
-far (`endProbability`), and a new sentence restarts from the prompt so it stays
-on the subject.
+There are no slots and no sentence templates. A reply is built one word at a
+time, from the turn marker until a word that tends to end a sentence, or until
+14 words. The reply is planned from the state: `12 + 8·φ + 6·|valence|` words,
+at least 10 and at most 40. One reply is one sentence. A second attempt starts
+only when the first produced nothing.
 
-Each reply is composed **five times** and the attempt that reads best is kept.
-An attempt is scored by its length, its variety, its content, how many of the
-input's words it answered, and its flow: how well each word follows the word
-before it in the transitions the language has seen. Counts, not opinions.
+For each position the language ranks every word in reach with:
 
-Inside a clause, each slot is filled in turn. The conditional probability of a
-candidate given the word already in front of it is normalised against the best
-candidate for that slot, so the best follower scores `1.0` and the rest score
-below it. That term carries `0.26`; meaning on the semantic plane carries
-`0.30`, the RNN brain's next-token score `0.10` to `0.36` (set by phi), the
-words of the input `0.08` to `0.16`, association with the prompt `0.06`, prior
-use `0.05` and coverage of the input `0.10`. Without the normalisation a bigram probability in `[0, 0.3]`
-would be drowned by a semantic number in `[0, 1]`, and a sentence would stop
-following itself.
+- `0.50` how well it follows the word before it (the trigram, then the bigram),
+- `0.20` how near it sits to the aim on the semantic plane,
+- `0.06` the angle to the aim in the full semantic space,
+- `0.10` association with the prompt,
+- `0.05` how often the language uses the word at all,
+- `0.10` to `0.24` the RNN brain's next-token score (set by phi),
+- `0.32` when the word answers an input word still open.
+
+A word that never followed the last one loses `0.30`, unless it is the first
+word. The best words are sampled from a softmax whose width comes from the
+substrate (arousal, curiosity, doubt, phi), so the reply is not deterministic.
+
+Each reply is generated **three to six times** and the attempt that reads best
+is kept. An attempt is scored by its length, variety, content, how many input
+words it answered, and its flow (how well each word follows the word before it).
 
 ### Answering every word of the input
 
 Every content word of the input is a **target**. A target is answered when the
-reply uses it, or a word learned beside it:
-
-- each word choice prefers a candidate that answers a target still open,
-- a noun the first clause did not use becomes the subject of the second clause,
-- a noun that is still open after that gets a short clause of its own,
-- a three-word phrase may not repeat inside a sentence, so the decoder does not
-  loop,
-- the article agrees with the noun: `the stories`, not `a stories`.
+reply uses it, or a word learned beside it. Each position gives a bonus to a
+word that answers a target still open, so the reply moves through what was
+asked.
 
 The plan line reports the result, for example `answered 6 of 8 input words`.
 Function words (`the`, `is`, `you`) carry the grammar and need no answer of
 their own.
 
-The candidates are sampled from a softmax over the top of the pool, so I.R.I.S is
-not deterministic. A short grammar gate removes the worst output (`the the`,
-`a are`, `I is`, a bare verb after a bare verb, `the` after `to`), and any pair
-of words is used once per sentence. Only the first sentence of a reply can be a
+The candidates are sampled from a softmax over the best of the pool, so I.R.I.S
+is not deterministic. A small grammar gate stops two determiners in a row, a
+sentence that opens on a preposition or a conjunction, a repeated three-word
+phrase, and a possessive of a name (`espn's`). The end of a sentence is read
+from the corpus, not from a pattern.
 question.
 
 ### The size of the lexicon
@@ -163,8 +162,8 @@ A library that size changes the cost of a turn, so the core works in one pass:
 
 - the first build grounds every word, about five seconds, once per start,
 - a later turn grounds only the words that just arrived,
-- a word the book used once waits for more context before it can fill a slot,
-- the brain scores every candidate for a slot from one cached forward pass,
+- a word the book used once waits for more context before it is spoken,
+- the brain scores every candidate from one cached forward pass,
   so the graph is read once per word of the reply,
 - only the words the user taught are written to `state.dat`; the seed words
   come back at boot.
@@ -276,7 +275,7 @@ it belongs. The API shows the rescaled field.
 | how many input words it chases | attention, workspace |
 | word choice | goal (input words), phi (geometry and brain weight), workspace (anchors) |
 | brain gain | attention, phi, certainty |
-| brain weight in a slot | phi |
+| weight of the brain in a word choice | phi |
 | brain learning on a reply | trust and surprise |
 | memory grounding | memory |
 
@@ -294,9 +293,9 @@ After the reply, `commit` writes the effect back:
 
 The API returns `field` and `effect` with every reply, so the substrate is
 visible on each turn. The field is the snapshot the tick published, so an effect
-shows on the next tick, about 100 ms later. Replies run to 16-20 tokens when the
-prompt and the workspace give it something to say: each open input noun takes a
-clause of its own, then up to two workspace nouns, then the system's own view.
+shows on the next tick, about 100 ms later. A reply is one sentence of up to 14
+words, generated one word at a time. The prompt and the workspace pull every
+word of it through the aim; nothing is filled into a pattern.
 
 ---
 

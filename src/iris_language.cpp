@@ -72,29 +72,6 @@ bool isVerb(const std::string& w) {
     return verbs.count(w) != 0;
 }
 
-bool isCopula(const std::string& w) {
-    static const std::set<std::string> copulas = {
-        "am", "is", "are", "was", "were", "be", "been", "being"};
-    return copulas.count(w) != 0;
-}
-
-bool isAdjective(const std::string& w) {
-    static const std::set<std::string> adjectives = {
-        "good", "bad", "better", "best", "warm", "cold", "kind",
-        "soft", "close", "far", "long", "short", "high", "low",
-        "strong", "weak", "happy", "sad", "glad", "quiet", "alone",
-        "old", "new", "easy", "hard", "true", "real", "sorry"};
-    return adjectives.count(w) != 0;
-}
-
-bool isAdverb(const std::string& w) {
-    static const std::set<std::string> adverbs = {
-        "there", "here", "now", "then", "very", "well", "most", "more", "less",
-        "only", "just", "also", "still", "again", "never", "always", "almost",
-        "enough", "already", "soon", "later", "today", "yesterday", "tomorrow"};
-    return adverbs.count(w) != 0;
-}
-
 bool isFunctionWord(const std::string& w) {
     static const std::set<std::string> function = {
         "i", "you", "we", "they", "it", "me", "he", "she", "us", "them",
@@ -107,18 +84,6 @@ bool isFunctionWord(const std::string& w) {
         "can", "could", "should", "may", "might", "must", "not",
         "what", "who", "whom", "whose", "which", "when", "where", "why", "how"};
     return function.count(w) != 0;
-}
-
-bool isQuestionWord(const std::string& w) {
-    static const std::set<std::string> wh = {
-        "what", "who", "whom", "whose", "which", "when", "where", "why", "how"};
-    return wh.count(w) != 0;
-}
-
-bool isModal(const std::string& w) {
-    static const std::set<std::string> modals = {
-        "can", "could", "will", "would", "should", "may", "might", "must", "shall"};
-    return modals.count(w) != 0;
 }
 
 bool isBareVerb(const std::string& w) {
@@ -275,15 +240,6 @@ const std::set<std::string>& interjectionSet() {
 
 // Words that can fill more than one slot. A word class is a property, not a
 // single fixed label.
-const std::set<std::string>& dualRoleSet() {
-    static const std::set<std::string> s = {
-        "light", "work", "play", "love", "dream", "answer", "question", "reason",
-        "change", "name", "hope", "care", "help", "start", "rest", "walk", "run",
-        "sleep", "talk", "look", "watch", "read", "write", "paint", "draw", "sing",
-        "turn", "sound", "place", "shape", "form", "sound", "show", "share"};
-    return s;
-}
-
 POS posOf(const std::string& w) {
     if (w.empty() || w == TURN) return POS::OTHER;
     if (pronounSet().count(w) != 0) return POS::PRON;
@@ -324,115 +280,9 @@ POS posOf(const std::string& w) {
     return POS::NOUN;
 }
 
-bool doublesAs(const std::string& w, POS p) {
-    if (dualRoleSet().count(w) == 0) return false;
-    return p == POS::NOUN || p == POS::VERB;
-}
-
-bool canBe(const std::string& w, POS p) {
-    const POS q = posOf(w);
-    if (q == p) return true;
-    if (p == POS::NOUN) {
-        if (doublesAs(w, POS::NOUN)) return true;
-        return false;
-    }
-    return doublesAs(w, p);
-}
-
-bool isPluralSubject(const std::string& s) {
-    static const std::set<std::string> plural = {
-        "we", "you", "they", "people", "words", "children", "friends", "things",
-        "others", "ones", "both", "many", "few", "places", "questions", "answers",
-        "memories", "years", "days", "hours", "moments", "feelings", "thoughts"};
-    return plural.count(s) != 0;
-}
-
 // A noun is read as plural when it ends in -s, unless it is a known
 // singular. This keeps the article in agreement: "the stories", not
 // "a stories".
-bool looksPlural(const std::string& w) {
-    if (w.size() < 3 || w.back() != 's') return false;
-    static const std::set<std::string> singular = {
-        "news", "means", "series", "species", "physics", "maths", "business",
-        "glass", "class", "grass", "process", "address", "success", "boss",
-        "loss", "cross", "dress", "kiss", "yes", "always", "perhaps"};
-    if (singular.count(w) != 0) return false;
-    if (w.compare(w.size() - 2, 2, "ss") == 0) return false;
-    if (w.compare(w.size() - 2, 2, "us") == 0) return false;
-    if (w.compare(w.size() - 2, 2, "is") == 0) return false;
-    return true;
-}
-
-bool isMassNoun(const std::string& w) {
-    static const std::set<std::string> mass = {
-        "light", "water", "music", "time", "love", "life", "work", "food", "tea",
-        "coffee", "bread", "rain", "snow", "wind", "air", "heat", "pain", "fear",
-        "joy", "peace", "language", "meaning", "memory", "knowledge", "information",
-        "patience", "kindness", "hope", "rest", "sleep", "weather", "news", "money",
-        "art", "poetry", "jazz", "maths", "rice", "soup", "sugar", "advice", "help",
-        "care", "reason", "logic", "truth", "death", "war", "danger", "safety",
-        "strength", "growth", "change", "silence", "colour", "sky", "sun", "fire"};
-    return mass.count(w) != 0;
-}
-
-std::string articleFor(const std::string& w) {
-    if (w.empty()) return "a";
-    const char c = (char)std::tolower((unsigned char)w[0]);
-    if (c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u') {
-        if (w == "one" || w == "once") return "a";
-        return "an";
-    }
-    return "a";
-}
-
-std::string finiteVerb(const std::string& verb, const std::string& subject) {
-    const bool first = (subject == "i");
-    const bool plural =
-        isPluralSubject(subject) || looksPlural(subject) || subject == "you";
-    if (verb == "be") return first ? "am" : (plural ? "are" : "is");
-    if (verb == "have") return (first || plural) ? "have" : "has";
-    if (verb == "do") return (first || plural) ? "do" : "does";
-    if (first || plural || verb.empty()) return verb;
-
-    // Third person singular: -s, -es, or -ies.
-    if (verb.size() > 2 && verb[verb.size() - 1] == 'y' &&
-        verb[verb.size() - 2] != 'a' && verb[verb.size() - 2] != 'e' &&
-        verb[verb.size() - 2] != 'i' && verb[verb.size() - 2] != 'o' &&
-        verb[verb.size() - 2] != 'u')
-        return verb.substr(0, verb.size() - 1) + "ies";
-    if (verb.size() >= 2) {
-        const std::string tail = verb.substr(verb.size() - 2);
-        if (tail == "sh" || tail == "ch" || tail == "ss" || tail == "x" || tail == "z")
-            return verb + "es";
-    }
-    if (!verb.empty() && (verb.back() == 'o' || verb.back() == 's')) return verb + "es";
-    return verb + "s";
-}
-
-bool takesObject(const std::string& v) {
-    static const std::set<std::string> transitive = {
-        "want", "need", "make", "keep", "find", "give", "take", "help", "learn",
-        "know", "think", "feel", "see", "hear", "say", "tell", "hold", "read",
-        "write", "open", "close", "start", "stop", "like", "love", "hate", "miss",
-        "bring", "put", "leave", "change", "carry", "show", "mean", "answer", "ask",
-        "count", "follow", "choose", "remember", "forget", "understand", "explain",
-        "build", "fix", "cook", "sing", "draw", "paint", "watch", "wish", "hope",
-        "share", "turn", "sound", "play", "work", "compare", "reason"};
-    return transitive.count(v) != 0;
-}
-
-std::string verbPrep(const std::string& v) {
-    if (v == "listen" || v == "speak" || v == "talk") return "to";
-    if (v == "look" || v == "watch") return "at";
-    if (v == "wait") return "for";
-    if (v == "care" || v == "think" || v == "learn" || v == "know") return "about";
-    if (v == "work") return "on";
-    if (v == "play") return "with";
-    if (v == "live" || v == "stay") return "in";
-    if (v == "go" || v == "come" || v == "return") return "to";
-    return "";
-}
-
 // The eight lived dimensions of a word. They are not its vector: they are
 // evidence about which words belong beside each other, used once to give the
 // semantic space a place to start.
@@ -1365,6 +1215,7 @@ void Language::seedLexicon() {
         w.seed = true;
         words_.emplace(word, w);
         unigram_[word] += 1.0;
+        unigram_total_ += 1.0;
     }
 
     // Authored meaning is turned into evidence: words that mean almost the
@@ -1466,6 +1317,7 @@ void Language::observe(const std::string& text, bool from_user) {
         if (!prev1.empty()) next1_[prev1][t] += 1.0;
         if (!prev2.empty()) next2_[prev2 + " " + prev1][t] += 1.0;
         unigram_[t] += 1.0;
+        unigram_total_ += 1.0;
         prev2 = prev1;
         prev1 = t;
     }
@@ -1805,16 +1657,30 @@ std::vector<Candidate> Language::rank(const std::deque<std::string>& context,
         pool[w].word = w;
     };
 
-    // 1. Words that followed this context window.
+    // 1. Words that followed this context window. A common word has
+    // thousands of followers, so only the strongest few hundred enter the
+    // pool: a reply cannot weigh them all.
+    auto addRow = [&](const std::map<std::string, double>& row, std::size_t keep) {
+        std::vector<std::pair<double, std::string>> top;
+        top.reserve(row.size());
+        for (const auto& e : row) top.emplace_back(e.second, e.first);
+        if (top.size() > keep) {
+            std::partial_sort(top.begin(), top.begin() + (std::ptrdiff_t)keep,
+                              top.end(),
+                              [](const auto& a, const auto& b) {
+                                  return a.first > b.first;
+                              });
+            top.resize(keep);
+        }
+        for (const auto& e : top) add(e.second);
+    };
     if (!context.empty()) {
         auto it1 = next1_.find(context.back());
-        if (it1 != next1_.end())
-            for (const auto& e : it1->second) add(e.first);
+        if (it1 != next1_.end()) addRow(it1->second, 300);
 
         if (context.size() >= 2) {
             auto it2 = next2_.find(context[context.size() - 2] + " " + context.back());
-            if (it2 != next2_.end())
-                for (const auto& e : it2->second) add(e.first);
+            if (it2 != next2_.end()) addRow(it2->second, 150);
         }
     }
 
@@ -1846,11 +1712,48 @@ std::vector<Candidate> Language::rank(const std::deque<std::string>& context,
         }
     }
 
+    // The row totals are read once per rank, not once per candidate. With a
+    // library this large that is the difference between a fast reply and a
+    // slow one.
+    const std::map<std::string, double>* row1 = nullptr;
+    const std::map<std::string, double>* row2 = nullptr;
+    double row1_total = 0.0, row2_total = 0.0;
+    if (!context.empty()) {
+        auto it1 = next1_.find(context.back());
+        if (it1 != next1_.end()) {
+            row1 = &it1->second;
+            for (const auto& e : it1->second) row1_total += e.second;
+        }
+    }
+    if (context.size() >= 2) {
+        auto it2 = next2_.find(context[context.size() - 2] + " " + context.back());
+        if (it2 != next2_.end()) {
+            row2 = &it2->second;
+            for (const auto& e : it2->second) row2_total += e.second;
+        }
+    }
+    auto contextProb = [&](const std::string& w) {
+        double p = 0.0;
+        if (row2 != nullptr && row2_total > 0.0) {
+            auto e = row2->find(w);
+            if (e != row2->end()) p += 0.62 * (e->second / row2_total);
+        }
+        if (row1 != nullptr && row1_total > 0.0) {
+            auto e = row1->find(w);
+            if (e != row1->end()) p += 0.30 * (e->second / row1_total);
+        }
+        if (unigram_total_ > 0.0) {
+            auto e = unigram_.find(w);
+            if (e != unigram_.end()) p += 0.08 * (e->second / unigram_total_);
+        }
+        return p;
+    };
+
     double max_context = 0.0, max_prior = 0.0, max_topic = 0.0;
     for (auto& kv : pool) {
         Candidate& c = kv.second;
         auto it = words_.find(c.word);
-        c.context = contextProbability(c.word, context);
+        c.context = contextProb(c.word);
         c.semantic = it == words_.end() ? 0.0 : proximity(it->second.plane, target_place);
         c.cosine = it == words_.end() ? 0.0 : std::max(0.0, dot(it->second.sem, target));
         c.prior = (it == words_.end() || it->second.count == 0)
@@ -1887,11 +1790,13 @@ std::vector<Candidate> Language::rank(const std::deque<std::string>& context,
         if (opening) {
             auto st = starts_.find(c.word);
             const double sm = (st == starts_.end()) ? 0.0 : proximity(st->second.plane, target_place);
-            c.score = 0.38 * pn + 0.22 * c.semantic + 0.08 * c.cosine +
-                      0.14 * sm + 0.12 * tf + 0.06 * pr;
+            c.score = 0.44 * pn + 0.16 * c.semantic + 0.05 * c.cosine +
+                      0.16 * sm + 0.12 * tf + 0.07 * pr;
         } else {
-            c.score = 0.42 * pn + 0.22 * c.semantic + 0.08 * c.cosine +
-                      0.14 * tf + 0.06 * pr;
+            // What follows the last word carries the most: a word that has
+            // never followed it needs a very close meaning to be used.
+            c.score = 0.50 * pn + 0.20 * c.semantic + 0.06 * c.cosine +
+                      0.10 * tf + 0.05 * pr;
         }
 
         // A word that does not follow the window is only allowed in when
@@ -1904,7 +1809,7 @@ std::vector<Candidate> Language::rank(const std::deque<std::string>& context,
         // The growing brain adds what the graph expects to come next. Its
         // strength rises with integration, so a clear state lets it steer.
         if (token_scorer_)
-            c.score += (0.16 + 0.22 * clampd(field_.phi, 0.0, 1.0)) *
+            c.score += (0.10 + 0.14 * clampd(field_.phi, 0.0, 1.0)) *
                        token_scorer_(context, c.word);
     }
 
@@ -1964,31 +1869,6 @@ namespace {
 
 // One note about a sentence that was just closed. It says what the sentence
 // rested on and what the next sentence will do.
-std::string sentenceStep(const std::vector<std::string>& sentence,
-                         std::size_t index,
-                         const std::vector<std::string>& focus,
-                         bool more_to_say) {
-    std::ostringstream s;
-    s << "sentence " << index << " (" << sentence.size() << " words)";
-    if (!sentence.empty()) s << " closed on '" << sentence.back() << "'";
-
-    // The subject is the first word of the prompt that carries content.
-    std::string subject;
-    for (const std::string& w : focus) {
-        if (w.size() > 3 && !isDeterminer(w) && !isFunctionWord(w)) { subject = w; break; }
-    }
-    if (subject.empty() && !focus.empty()) subject = focus.front();
-    if (!subject.empty()) {
-        bool on_subject = false;
-        for (const std::string& w : sentence)
-            if (w == subject) { on_subject = true; break; }
-        s << (on_subject ? ", stays on '" : ", left '") << subject << "'";
-    }
-    s << (more_to_say ? "; the next sentence restarts from the prompt"
-                      : "; the reply ends here");
-    return s.str();
-}
-
 }  // namespace
 
 std::string Language::respond(const std::string& input, const Percept& percept) {
@@ -2184,7 +2064,7 @@ std::string Language::respond(const std::string& input, const Percept& percept) 
                                          (field_.curiosity > 0.55 ? 1 : 0));
     Attempt best;
     for (int attempt = 0; attempt < attempts; ++attempt) {
-        Attempt a = composeFluent(open_context, aim, target_len, percept);
+        Attempt a = generate(open_context, aim, target_len, percept);
         if (best.sentences.empty() || a.quality > best.quality) best = std::move(a);
     }
     focus_.clear();
@@ -2230,301 +2110,16 @@ std::string Language::respond(const std::string& input, const Percept& percept) 
     return reply;
 }
 
-Language::Attempt Language::compose(const std::deque<std::string>& open_context,
+Language::Attempt Language::generate(const std::deque<std::string>& open_context,
                                     const SemVec& aim, int target_len,
                                     const Percept& percept) {
     Attempt out;
-
-    std::deque<std::string> context = open_context;
-    std::vector<std::vector<std::string>> sentences;
-    std::vector<std::string> sentence;
-    std::map<std::string, int> used;
-    std::vector<ReasonStep> token_steps;
-    std::vector<std::string> sentence_steps;
-    SemVec target = aim;
-    int total = 0;
-    double logp_sum = 0.0, sem_sum = 0.0;
-    int steps = 0, repeats = 0;
-    const int hard_max = 34;
-
-    while (total < hard_max) {
-        std::vector<Candidate> candidates = rank(context, target, 12);
-        if (candidates.empty()) break;
-
-        const std::string& last_word = context.back();
-        std::set<std::string> used_pairs;
-        for (std::size_t i = 1; i < sentence.size(); ++i)
-            used_pairs.insert(sentence[i - 1] + " " + sentence[i]);
-
-        for (Candidate& c : candidates) {
-            // No "the the", no "a are", no "am the".
-            if (isDeterminer(last_word) &&
-                (isVerb(c.word) || isBareVerb(c.word) || isDeterminer(c.word)))
-                c.score -= 0.45;
-            if (isDeterminer(last_word) && isAdverb(c.word))
-                c.score -= 0.35;
-            if (isQuestionWord(last_word) && isQuestionWord(c.word))
-                c.score -= 0.40;
-            if (isCopula(last_word) && isBareVerb(c.word))
-                c.score -= 0.40;
-            if (isAdjective(last_word) && isDeterminer(c.word))
-                c.score -= 0.45;
-            if (isVerb(last_word) && isDeterminer(c.word))
-                c.score -= 0.35;
-            if (last_word == "i" && !isVerb(c.word))
-                c.score -= 0.55;
-            if (last_word == "i" && c.word != "am" &&
-                (c.word == "is" || c.word == "are" || c.word == "was" ||
-                 c.word == "were" || c.word == "has" || c.word == "have" ||
-                 c.word == "do" || c.word == "does"))
-                c.score -= 0.40;
-            if (last_word == "you" && c.word == "is")
-                c.score -= 0.30;
-            if (isCopula(last_word) && isVerb(c.word))
-                c.score -= 0.50;
-            if (isCopula(last_word) && isBareVerb(c.word))
-                c.score -= 0.45;
-            if (last_word == "to" && isDeterminer(c.word))
-                c.score -= 0.30;
-            if (isBareVerb(last_word) && isBareVerb(c.word))
-                c.score -= 0.35;
-            if (isModal(last_word) && !isVerb(c.word) && !isBareVerb(c.word) &&
-                c.word != "not" && c.word != "be")
-                c.score -= 0.40;
-            if (isVerb(last_word) && (isVerb(c.word) || isBareVerb(c.word)))
-                c.score -= 0.30;
-
-            // No repeating the same pair of words inside one sentence.
-            if (sentence.size() >= 2) {
-                const std::string& before = sentence[sentence.size() - 2];
-                if (before == last_word && c.word == last_word) c.score -= 0.40;
-            }
-            if (used_pairs.count(last_word + " " + c.word) != 0) c.score -= 0.28;
-            auto u = used.find(c.word);
-            if (u != used.end()) c.score -= 0.08 * (double)u->second;
-
-            for (const std::string& w : focus_) {
-                if (w == c.word) {
-                    c.score -= 0.05;
-                    break;
-                }
-            }
-
-            // A new sentence does not open with the same word as the first.
-            if (sentence.empty() && total > 0 && !sentences.empty() &&
-                !sentences.front().empty() && c.word == sentences.front().front())
-                c.score -= 0.35;
-            // Nor does it open every time with the same "I".
-            if (sentence.empty() && total > 0 && c.word == "i") c.score -= 0.35;
-        }
-        std::sort(candidates.begin(), candidates.end(),
-                  [](const Candidate& a, const Candidate& b) { return a.score > b.score; });
-
-        const double best = candidates.front().score;
-        const double temp = (0.28 + 0.45 * clampd(percept.arousal, 0.0, 1.0)) *
-                            (self_.valid ? clampd(self_.temperature, 0.5, 1.5) : 1.0);
-
-        std::vector<double> weights(candidates.size(), 0.0);
-        double total_weight = 0.0;
-        for (std::size_t i = 0; i < candidates.size(); ++i) {
-            weights[i] = std::exp((candidates[i].score - best) / (0.12 * temp));
-            total_weight += weights[i];
-        }
-
-        std::string pick = candidates.front().word;
-        std::size_t chosen_index = 0;
-        if (total_weight > 0.0) {
-            std::uniform_real_distribution<double> draw(0.0, total_weight);
-            double r = draw(rng_);
-            for (std::size_t i = 0; i < candidates.size(); ++i) {
-                r -= weights[i];
-                if (r <= 0.0) {
-                    pick = candidates[i].word;
-                    chosen_index = i;
-                    break;
-                }
-            }
-        }
-
-        if (total == 0) {
-            std::ostringstream plan;
-            plan << "opened with '" << pick << "' (best score "
-                 << std::fixed << std::setprecision(3) << candidates.front().score << ")";
-            out.plan = plan.str();
-        }
-
-        // Why this word and not the one it beat. This is the per-token
-        // reasoning the observer can read back after the reply.
-        {
-            const Candidate& chosen = candidates[chosen_index];
-            const Candidate& rival  = candidates.size() > 1 ? candidates[1] : candidates[0];
-            std::string lever = "context";
-            double value = chosen.context;
-            if (chosen.semantic > value) { value = chosen.semantic; lever = "meaning"; }
-            if (chosen.topic > value)    { value = chosen.topic;    lever = "topic"; }
-            if (chosen.prior > value)    { value = chosen.prior;    lever = "use"; }
-
-            // What it expects to say next, from what followed this word
-            // before. This is the look-ahead part of the per-token reason.
-            std::string predicted;
-            double predicted_count = 0.0;
-            auto next_row = next1_.find(pick);
-            if (next_row != next1_.end()) {
-                for (const auto& e : next_row->second) {
-                    if (e.first == TURN || e.second <= predicted_count) continue;
-                    predicted_count = e.second;
-                    predicted = e.first;
-                }
-            }
-
-            std::ostringstream why;
-            why << "token " << (total + 1) << " '" << pick << "': " << lever
-                << ' ' << std::fixed << std::setprecision(2) << value
-                << " chose it over the runner-up '" << rival.word << "' ("
-                << chosen.score << " vs " << rival.score << ')';
-            if (!predicted.empty())
-                why << "; it expects '" << predicted << "' next";
-            token_steps.push_back(ReasonStep{pick, why.str(), chosen.score});
-        }
-
-        logp_sum += std::log(candidates[chosen_index].context + 1e-3);
-        sem_sum += candidates[chosen_index].semantic;
-        steps++;
-        if (used[pick] > 0) repeats++;
-
-        sentence.push_back(pick);
-        context.push_back(pick);
-        while (context.size() > (std::size_t)(CONTEXT_WINDOW + 1)) context.pop_front();
-        used[pick]++;
-        total++;
-
-        // The aim drifts toward what was just said, so the sentence keeps
-        // one thread while still leaning on where the prompt lives.
-        auto it = words_.find(pick);
-        if (it != words_.end()) {
-            for (int d = 0; d < SEM_DIM; ++d)
-                target[d] = 0.78 * target[d] + 0.16 * it->second.sem[d] + 0.06 * aim[d];
-            target = unit(target);
-        }
-
-        // A sentence ends where sentences tend to end in the language seen
-        // so far. The reply itself can hold up to three sentences.
-        const bool long_enough = (int)sentence.size() >= 6;
-        const bool more_to_come = total < target_len;
-        if (long_enough && more_to_come && (int)sentences.size() < 2) {
-            std::uniform_real_distribution<double> draw(0.0, 1.0);
-            if (draw(rng_) < std::min(0.70, 1.6 * endProbability(pick))) {
-                sentence_steps.push_back(sentenceStep(sentence, sentences.size() + 1,
-                                                      focus_, total < target_len));
-                sentences.push_back(sentence);
-                sentence.clear();
-                // A new sentence reopens from the prompt, so it starts on
-                // the subject instead of drifting on from the last word.
-                context = open_context;
-                target = aim;
-            }
-        }
-        if ((int)sentence.size() >= 14 && (int)sentences.size() < 2) {
-            sentence_steps.push_back(sentenceStep(sentence, sentences.size() + 1,
-                                                  focus_, total < target_len));
-            sentences.push_back(sentence);
-            sentence.clear();
-            context = open_context;
-            target = aim;
-        }
-        if (total >= target_len && (int)sentence.size() >= 6) break;
-    }
-
-    if (!sentence.empty()) {
-        if (sentences.size() < 2 && (sentences.empty() || (int)sentence.size() >= 6))
-            sentences.push_back(sentence);
-        else if (sentences.empty())
-            sentences.push_back(sentence);
-        else
-            sentences.back().insert(sentences.back().end(), sentence.begin(), sentence.end());
-    }
-
-    // A second sentence must still be about the prompt. If it drifts to
-    // another subject, the reply keeps only the sentence that answers.
-    if (sentences.size() >= 2) {
-        std::set<std::string> subject;
-        for (const std::string& w : focus_)
-            if (!isFunctionWord(w) && !isDeterminer(w) && w.size() > 2) subject.insert(w);
-        bool on_subject = false;
-        for (const std::string& w : sentences[1])
-            if (subject.count(w) != 0) { on_subject = true; break; }
-        if (!subject.empty() && !on_subject) {
-            sentences.pop_back();
-            sentence_steps.push_back("dropped the second sentence: it drifted off the prompt");
-        }
-    }
-    {
-        std::ostringstream end;
-        end << "reply ends after " << total << " tokens; " << target_len << " were planned";
-        sentence_steps.push_back(end.str());
-    }
-
-    // How well the attempt reads: likely words, near the subject, no
-    // fragments, an ending that closes the sentence and words of the
-    // prompt's subject in the reply.
-    double quality = -1e9;
-    if (!sentences.empty() && steps > 0) {
-        const double logp = logp_sum / (double)steps;  // about -7 .. -0.5
-        const double pterm = clampd((logp + 6.0) / 5.0, 0.0, 1.0);
-        const double sterm = sem_sum / (double)steps;
-        quality = 0.45 * pterm + 0.30 * sterm;
-        quality -= 0.20 * ((double)repeats / (double)steps);
-        for (const auto& s : sentences)
-            if ((int)s.size() < 5) quality -= 0.35;
-        if (!sentences.back().empty()) {
-            const std::string& last = sentences.back().back();
-            quality += 0.15 * endProbability(last);
-            // A sentence should close on a word that carries something.
-            if (isFunctionWord(last)) quality -= 0.30;
-        }
-        // A reply should say something about the words of the prompt.
-        std::set<std::string> prompt_words;
-        for (const std::string& w : focus_)
-            if (!isDeterminer(w) && !isVerb(w) && w.size() > 2) prompt_words.insert(w);
-        int on_topic = 0;
-        for (const auto& sentence : sentences)
-            for (const std::string& w : sentence)
-                if (prompt_words.count(w) != 0) ++on_topic;
-        quality += 0.10 * std::min(3, on_topic) / 3.0;
-
-        // Two sentences that open the same way read like one sentence said twice.
-        if (sentences.size() >= 2 && sentences[0].size() >= 2 && sentences[1].size() >= 2 &&
-            sentences[0][0] == sentences[1][0] && sentences[0][1] == sentences[1][1])
-            quality -= 0.25;
-    }
-
-    out.sentences = sentences;
-    out.token_steps = token_steps;
-    out.sentence_steps = sentence_steps;
-    out.quality = quality;
-    return out;
-}
-
-// ────────────────────────────────────────────────────────────────────────────
-// The fluent composer
-//
-// A reply is planned as a clause, not read from a table:
-//
-//   subject  — the user ("you"), I.R.I.S ("I"), or the subject of the prompt
-//   verb     — chosen by meaning, then inflected for person and number
-//   complement — a noun phrase or an adjective, chosen by meaning
-//
-// A second clause joins the first with a conjunction when the reply needs
-// more body. Nothing in this path is a stored sentence.
-// ────────────────────────────────────────────────────────────────────────────
-Language::Attempt Language::composeFluent(const std::deque<std::string>& open_context,
-                                          const SemVec& aim, int target_len,
-                                          const Percept& percept) {
-    Attempt out;
+    int stage = 0;
+    try {
     const Plane aim_place{dot(aim, plane_e1_), dot(aim, plane_e2_)};
+
     // Sampling follows the substrate: energy, curiosity and doubt widen the
-    // choice, and integration narrows it, because a whole state already knows
-    // what it means.
+    // choice, and integration narrows it.
     const double temp = clampd(
         clampd(0.26 + 0.32 * clampd(percept.arousal, 0.0, 1.0) +
                0.18 * clampd(field_.curiosity, 0.0, 1.0) +
@@ -2532,672 +2127,186 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
                0.14 * clampd(field_.phi, 0.0, 1.0), 0.15, 0.95) *
             (self_.valid ? clampd(self_.temperature, 0.6, 1.4) : 1.0),
         0.12, 1.10);
-    target_len = std::max(14, std::min(40, target_len));
+    target_len = std::max(10, std::min(40, target_len));
 
-    std::set<std::string> used;
-    std::vector<ReasonStep> steps;
-
-    // ── What the prompt offers ──────────────────────────────────────────────
-    // Only the words of this turn's input count here. Memory and observer
-    // anchors pull the aim, but they are not part of what was asked.
+    // What the prompt asked about. These words are not slots and no sentence
+    // is built around them: they only raise the chance that a word which
+    // answers them is the one the model says next.
     const std::vector<std::string>& answer_source =
         answer_words_.empty() ? focus_ : answer_words_;
-    std::vector<std::string> prompt_nouns, prompt_adjs, prompt_verbs, prompt_preps;
-    bool user_self = false, iris_addressed = false;
+    std::vector<std::string> targets;
+    for (const std::string& w : answer_source) {
+        if (w.empty() || w == TURN || isFunctionWord(w) || isDeterminer(w)) continue;
+        if (std::find(targets.begin(), targets.end(), w) != targets.end()) continue;
+        targets.push_back(w);
+    }
 
-    // ── Scoring of one word for one slot ────────────────────────────────────
-    auto rowTotal = [](const std::map<std::string, double>& row) {
-        double s = 0.0;
-        for (const auto& e : row) s += e.second;
-        return s;
-    };
     auto colloc = [&](const std::string& a, const std::string& b) {
         auto it = next1_.find(a);
         if (it == next1_.end()) return 0.0;
-        const double total = rowTotal(it->second);
+        double total = 0.0;
+        for (const auto& e : it->second) total += e.second;
         if (total <= 0.0) return 0.0;
         auto e = it->second.find(b);
         return e == it->second.end() ? 0.0 : e->second / total;
     };
-
-    // A noun is a word the language has used with an article before it. The
-    // corpus decides; there is no fixed list of nouns.
-    auto isNounWord = [&](const std::string& w) {
-        if (w.empty() || w == TURN) return false;
-        if (isFunctionWord(w) || isDeterminer(w) || determinerSet().count(w) != 0 ||
-            pronounSet().count(w) != 0 ||
-            whSet().count(w) != 0 || prepositionSet().count(w) != 0 ||
-            conjunctionSet().count(w) != 0 || auxiliarySet().count(w) != 0 ||
-            interjectionSet().count(w) != 0 || adverbSet().count(w) != 0)
-            return false;
-        const POS p = posOf(w);
-        if (p == POS::NOUN) return true;
-        // Every other class is barred from a noun slot, except the words that
-        // are known to do both jobs. An adverb that happens to end in -ly is
-        // an adverb, not a thing: "an exactly" is not a phrase.
-        return doublesAs(w, POS::NOUN);
+    auto answers = [&](const std::string& w, const std::string& t) {
+        if (w == t) return 1.0;
+        auto it = words_.find(t);
+        if (it != words_.end() && it->second.neighbours.count(w) != 0) return 0.6;
+        return 0.0;
     };
 
-    auto baseForm = [&](const std::string& w) {
-        if (w.size() > 4 && w.compare(w.size() - 3, 3, "ing") == 0) {
-            std::string b = w.substr(0, w.size() - 3);
-            if (b.size() >= 2 && b.back() == b[b.size() - 2]) b.pop_back();
-            if (words_.count(b)) return b;
-            if (words_.count(b + "e")) return b + "e";
-        }
-        if (w.size() > 3 && w.compare(w.size() - 2, 2, "ed") == 0) {
-            std::string b = w.substr(0, w.size() - 2);
-            if (words_.count(b)) return b;
-            if (words_.count(b + "e")) return b + "e";
-            if (b.size() >= 2 && b.back() == b[b.size() - 2]) {
-                b.pop_back();
-                if (words_.count(b)) return b;
-            }
-        }
-        return w;
-    };
-
-    for (const std::string& w : answer_source) {
-        if (w == "i" || w == "me" || w == "my" || w == "mine") user_self = true;
-        if (w == "you" || w == "your" || w == "yours") iris_addressed = true;
-        if (posOf(w) == POS::PREP) prompt_preps.push_back(w);
-
-        const std::string base = baseForm(w);
-        const POS bp = posOf(base);
-        if (bp == POS::ADJ) prompt_adjs.push_back(base);
-        else if (bp == POS::VERB) prompt_verbs.push_back(base);
-        if (posOf(w) == POS::ADJ) prompt_adjs.push_back(w);
-        if (isNounWord(base)) prompt_nouns.push_back(base);
-        if (w != base && isNounWord(w)) prompt_nouns.push_back(w);
-    }
-
-    auto dedupe = [](std::vector<std::string>& v) {
-        std::set<std::string> seen;
-        std::vector<std::string> kept;
-        for (const std::string& w : v)
-            if (seen.insert(w).second) kept.push_back(w);
-        v.swap(kept);
-    };
-    dedupe(prompt_nouns);
-    dedupe(prompt_adjs);
-    dedupe(prompt_verbs);
-    dedupe(prompt_preps);
-
-    // ── Every content word of the input gets an answer ──────────────────────
-    // A content word of the prompt is a target. A target is answered when the
-    // reply uses that word or a word learned beside it. The choice of every
-    // word prefers a candidate that answers a target still open, so no part of
-    // the input is dropped. Function words carry the grammar and need no
-    // answer of their own.
-    std::vector<std::string> answer_targets;
-    for (const std::string& w : answer_source) {
-        if (w.size() < 2 || isDeterminer(w) || isFunctionWord(w)) continue;
-        if (std::find(answer_targets.begin(), answer_targets.end(), w) ==
-            answer_targets.end())
-            answer_targets.push_back(w);
-    }
-    // How many words of the input the reply chases comes from attention and
-    // from how much the workspace is holding.
-    const int target_cap = std::max(6, std::min(12,
-        6 + (int)std::lround(3.0 * clampd(field_.attention, 0.0, 1.0) +
-                             3.0 * clampd(field_.workspace, 0.0, 1.0))));
-    if ((int)answer_targets.size() > target_cap) answer_targets.resize((std::size_t)target_cap);
-
-    std::map<std::string, bool> answered;
-    for (const std::string& t : answer_targets) answered[t] = false;
-
-    auto answers = [&](const std::string& w, const std::string& target) {
-        if (w == target) return 1.0;
-        auto wi = words_.find(w);
-        auto ti = words_.find(target);
-        if (wi == words_.end() || ti == words_.end()) return 0.0;
-        double link = 0.7 * proximity(wi->second.plane, ti->second.plane);
-        auto assoc = reply_topic_.find(w);
-        if (assoc != reply_topic_.end()) {
-            auto e = assoc->second.find(target);
-            if (e != assoc->second.end())
-                link = std::max(link, std::min(1.0, std::log1p(e->second) / 2.0));
-        }
-        return link;
-    };
-
-    auto openCoverage = [&](const std::string& w) {
-        double best = 0.0;
-        for (const std::string& t : answer_targets)
-            if (!answered[t]) best = std::max(best, answers(w, t));
-        return best;
-    };
-
-    auto cover = [&](const std::string& w) {
-        double best = 0.0;
-        std::string whom;
-        for (const std::string& t : answer_targets) {
-            const double v = answers(w, t);
-            if (v > best) { best = v; whom = t; }
-        }
-        if (!whom.empty() && best > 0.34) answered[whom] = true;
-    };
-
-    // The noun the user called their own: "my boss", "our river".
-    std::string possessive_subject;
-    for (std::size_t i = 0; i + 1 < answer_source.size() && possessive_subject.empty(); ++i) {
-        if (answer_source[i] != "my" && answer_source[i] != "our") continue;
-        for (std::size_t j = i + 1; j < answer_source.size(); ++j) {
-            const std::string base = baseForm(answer_source[j]);
-            if (isNounWord(base)) { possessive_subject = base; break; }
-        }
-    }
-
-    // A preposition and its object from the prompt: "on the river".
-    std::string prompt_prep, prompt_pp_obj;
-    for (std::size_t i = 0; i < answer_source.size() && prompt_prep.empty(); ++i) {
-        if (posOf(answer_source[i]) != POS::PREP) continue;
-        for (std::size_t j = i + 1; j < answer_source.size(); ++j) {
-            const std::string base = baseForm(answer_source[j]);
-            if (!isNounWord(base)) continue;
-            prompt_prep = answer_source[i];
-            prompt_pp_obj = base;
-            break;
-        }
-    }
-    auto associated = [&](const std::string& w) {
-        auto it = reply_topic_.find(w);
-        if (it == reply_topic_.end()) return 0.0;
-        double score = 0.0;
-        for (const std::string& f : focus_) {
-            auto e = it->second.find(f);
-            if (e != it->second.end()) score += e->second;
-        }
-        return std::log1p(score);
-    };
-
-    auto choose = [&](POS want, const std::vector<std::string>& preferred,
-                      const std::string& after, const SemVec& target,
-                      const std::set<std::string>& banned,
-                      const std::string& role,
-                      const std::vector<std::string>& sentence) -> std::string {
-        // Every part of the score is kept apart until the whole slot is
-        // known, because "how well this word follows the last one" is only
-        // meaningful next to the other candidates for the same slot.
-        struct Opt {
-            std::string word;
-            double score = 0.0;
-            double semantic = 0.0;
-            double context = 0.0;
-            double assoc = 0.0;
-            double prior = 0.0;
-            double neural = 0.0;
-            double cover = 0.0;
-            bool preferred = false;
-        };
-        std::vector<Opt> opts;
-        std::set<std::string> seen;
-
-        // The total of the row for the word before this slot is read once, not
-        // once per candidate.
-        double after_total = 0.0;
-        const std::map<std::string, double>* after_row = nullptr;
-        if (!after.empty() && after != TURN) {
-            auto r = next1_.find(after);
-            if (r != next1_.end()) {
-                after_row = &r->second;
-                for (const auto& e : r->second) after_total += e.second;
-            }
-        }
-        const Plane place{dot(target, plane_e1_), dot(target, plane_e2_)};
-        const std::deque<std::string> window(sentence.begin(), sentence.end());
-
-        auto consider = [&](const std::string& w) {
-            if (w.empty() || w == TURN || banned.count(w) != 0) return;
-            if (used.count(w) != 0) return;
-            if (!seen.insert(w).second) return;
-            // No word may close a three-word phrase that is already in this
-            // sentence. This is the no-repeat rule that stops a decoder from
-            // looping.
-            if (sentence.size() >= 2) {
-                const std::string& a = sentence[sentence.size() - 2];
-                const std::string& b = sentence[sentence.size() - 1];
-                for (std::size_t i = 0; i + 2 < sentence.size(); ++i) {
-                    if (sentence[i] == a && sentence[i + 1] == b &&
-                        sentence[i + 2] == w)
-                        return;
-                }
-            }
-            if (want == POS::NOUN) {
-                if (!isNounWord(w)) return;
-                // A word the language has never seen behind an article is not
-                // one it can put an article in front of. Without this, a rare
-                // word from the seed book fills a noun slot and the sentence
-                // reads as broken. Words from this turn's input are exempt:
-                // the user has just brought them.
-                const bool brought =
-                    std::find(focus_.begin(), focus_.end(), w) != focus_.end();
-                if (!brought) {
-                    bool attested = false;
-                    for (const char* art : {"the", "a", "an"}) {
-                        auto row = next1_.find(art);
-                        if (row != next1_.end() && row->second.count(w) != 0) {
-                            attested = true;
-                            break;
-                        }
-                    }
-                    if (!attested) return;
-                }
-            } else if (!canBe(w, want)) {
-                return;
-            }
-            auto it = words_.find(w);
-            if (it == words_.end() || it->second.count == 0) return;
-            // A word the library used once is not yet a word the language can
-            // say. It stays in the lexicon and waits for more context. Words
-            // the user just brought are always allowed.
-            if (it->second.count < 2 &&
-                std::find(focus_.begin(), focus_.end(), w) == focus_.end())
-                return;
-
-            Opt o;
-            o.word = w;
-            o.semantic = proximity(it->second.plane, place);
-            o.context = 0.0;
-            if (after_row != nullptr && after_total > 0.0) {
-                auto e = after_row->find(w);
-                if (e != after_row->end()) o.context = e->second / after_total;
-            }
-            o.preferred =
-                std::find(preferred.begin(), preferred.end(), w) != preferred.end();
-
-            // A whole library puts many words in reach. A word stays in the
-            // running unless it follows the last word, is wanted by the slot,
-            // sits near the aim, or is common enough to be a real part of the
-            // language. This is what keeps a reply at about a second.
-            if (!o.preferred && o.context <= 0.0 && o.semantic < 0.20 &&
-                it->second.count < 20)
-                return;
-
-            o.assoc = std::min(1.0, associated(w) / 3.0);
-            o.prior = std::min(1.0, std::log1p((double)it->second.count) / 6.0);
-            // A word that answers a part of the input still waiting for an
-            // answer is preferred over one that does not.
-            o.cover = openCoverage(w);
-            // A word that is already on the global workspace is live in the
-            // system's current thought, so it can stand in for an open target.
-            if (!field_.anchors.empty() &&
-                std::find(field_.anchors.begin(), field_.anchors.end(), w) !=
-                    field_.anchors.end())
-                o.cover = std::max(o.cover, clampd(field_.workspace, 0.0, 1.0));
-            opts.push_back(std::move(o));
-        };
-        for (const std::string& w : preferred) consider(w);
-        for (const auto& kv : words_) consider(kv.first);
-        if (opts.empty()) return std::string();
-
-        // The conditional term is normalised against the best candidate for
-        // this slot. Without that, a semantic number in [0, 1] drowns a
-        // bigram probability in [0, 0.3] and the sentence stops following
-        // itself. The conditional still weighs, as an n-gram model does, and
-        // meaning, the brain and the input steer the rest.
-        double max_context = 0.0, max_cover = 0.0;
-        for (const Opt& o : opts) {
-            max_context = std::max(max_context, o.context);
-            max_cover = std::max(max_cover, o.cover);
-        }
-        // Integration decides how far the brain may steer the choice, and
-        // goal pressure decides how strongly the words of the input are
-        // preferred. Meaning on the plane carries the most weight: the reply
-        // is chosen by geometric proximity, not by a transformer.
-        const double neural_w = 0.10 + 0.26 * clampd(field_.phi, 0.0, 1.0);
-        const double pref_w = 0.08 + 0.08 * clampd(field_.goal, 0.0, 1.0);
-        auto baseScore = [&](const Opt& o) {
-            const double cn = max_context > 0.0 ? o.context / max_context : 0.0;
-            const double cv = max_cover > 0.0 ? o.cover / max_cover : 0.0;
-            return 0.26 * cn + 0.30 * o.semantic +
-                   pref_w * (o.preferred ? 1.0 : 0.0) + 0.06 * o.assoc +
-                   0.05 * o.prior + 0.10 * cv;
-        };
-
-        // Every candidate is scored. The brain answers from its cached graph
-        // state, so a whole library of words stays inside a reply's budget.
-        for (Opt& o : opts) {
-            o.neural = token_scorer_ ? token_scorer_(window, o.word) : 0.5;
-            o.score = baseScore(o) + neural_w * o.neural;
-            if (posOf(o.word) != want) o.score -= 0.06;
-        }
-
-        std::sort(opts.begin(), opts.end(),
-                  [](const Opt& a, const Opt& b) { return a.score > b.score; });
-        const std::size_t top = std::min<std::size_t>(6, opts.size());
-        std::vector<double> weights(top, 0.0);
-        double total = 0.0;
-        for (std::size_t i = 0; i < top; ++i) {
-            weights[i] = std::exp((opts[i].score - opts[0].score) / (0.14 * temp));
-            total += weights[i];
-        }
-        std::size_t pick = 0;
-        std::uniform_real_distribution<double> draw(0.0, total > 0.0 ? total : 1.0);
-        double r = draw(rng_);
-        for (std::size_t i = 0; i < top; ++i) {
-            r -= weights[i];
-            if (r <= 0.0) { pick = i; break; }
-        }
-
-        cover(opts[pick].word);
-
-        std::ostringstream why;
-        why << role << " '" << opts[pick].word << "': meaning "
-            << std::fixed << std::setprecision(2) << opts[pick].semantic;
-        if (!after.empty() && after != TURN)
-            why << ", follows '" << after << "' (" << opts[pick].context << ')';
-        if (top > 1)
-            why << "; runner-up '" << opts[1].word << "' (" << opts[1].score << " vs "
-                << opts[pick].score << ')';
-        steps.push_back(ReasonStep{opts[pick].word, why.str(), opts[pick].score});
-        return opts[pick].word;
-    };
-
-    auto addDeterminer = [&](std::vector<std::string>& s, const std::string& head) {
-        const bool in_prompt =
-            std::find(focus_.begin(), focus_.end(), head) != focus_.end();
-        if (in_prompt || isMassNoun(head) || isPluralSubject(head) ||
-            looksPlural(head)) {
-            s.push_back("the");
-        } else {
-            s.push_back(articleFor(head));
-        }
-    };
-
-    // A noun phrase: determiner, an optional adjective that has sat beside
-    // this noun, then the noun itself. A pronoun stands alone.
-    auto addNounPhrase = [&](std::vector<std::string>& s, const std::string& head,
-                             bool allowAdjective) {
-        if (head.empty() || head == TURN) return;
-        if (posOf(head) == POS::PRON) {
-            s.push_back(head);
-            used.insert(head);
-            return;
-        }
-        addDeterminer(s, head);
-        std::string adj;
-        if (allowAdjective) {
-            if (!prompt_adjs.empty() && prompt_adjs.front() != head &&
-                used.count(prompt_adjs.front()) == 0 && rng_() % 3 != 0) {
-                adj = prompt_adjs.front();
-            } else if (rng_() % 2 == 0) {
-                double best = 0.0;
-                for (const std::string& a : adjectiveSet()) {
-                    if (used.count(a) != 0 || words_.find(a) == words_.end()) continue;
-                    const double pair = colloc(a, head) + 0.35 * colloc(head, a);
-                    if (pair <= best) continue;
-                    best = pair;
-                    adj = a;
-                }
-            }
-            if (!adj.empty() && adj != head && used.count(adj) == 0) {
-                s.push_back(adj);
-                used.insert(adj);
-                std::ostringstream why;
-                why << "adjective '" << adj << "' beside '" << head << "' (collocation "
-                    << std::fixed << std::setprecision(2) << colloc(adj, head) << ')';
-                steps.push_back(ReasonStep{adj, why.str(), colloc(adj, head)});
-            }
-        }
-        s.push_back(head);
-        used.insert(head);
-    };
-
-    auto addSubject = [&](std::vector<std::string>& s, const std::string& subj,
-                          bool with_adjective = true) {
-        if (posOf(subj) == POS::PRON) {
-            s.push_back(subj);
-            used.insert(subj);
-            return;
-        }
-        if (!possessive_subject.empty() && subj == possessive_subject) {
-            s.push_back("your");
-            if (with_adjective && !prompt_adjs.empty() &&
-                prompt_adjs.front() != subj && used.count(prompt_adjs.front()) == 0) {
-                s.push_back(prompt_adjs.front());
-                used.insert(prompt_adjs.front());
-            }
-            s.push_back(subj);
-            used.insert(subj);
-            return;
-        }
-        addNounPhrase(s, subj, with_adjective);
-    };
-
-    // ── One clause ──────────────────────────────────────────────────────────
-    auto buildClause = [&](const std::string& subj, bool preferLinking)
-        -> std::vector<std::string> {
-        std::vector<std::string> s;
-        bool linking = preferLinking || rng_() % 5 == 0;
-
-        if (linking) {
-            // The adjective belongs in the predicate here, not in the
-            // subject: "the coffee is cold", not "the cold coffee is warm".
-            addSubject(s, subj, false);
-            const std::string be = finiteVerb("be", subj);
-            s.push_back(be);
-            used.insert(be);
-
-            std::string adj;
-            if (!prompt_adjs.empty() && prompt_adjs.front() != subj &&
-                used.count(prompt_adjs.front()) == 0)
-                adj = prompt_adjs.front();
-            else {
-                SemVec adj_aim = aim;
-                auto si = words_.find(subj);
-                if (si != words_.end() && posOf(subj) != POS::PRON) {
-                    for (int d = 0; d < SEM_DIM; ++d)
-                        adj_aim[d] = 0.72 * si->second.sem[d] + 0.28 * aim[d];
-                    adj_aim = unit(adj_aim);
-                }
-                static const std::vector<std::string> common_adjectives = {
-                    "warm", "cold", "quiet", "calm", "clear", "kind", "good", "bad",
-                    "heavy", "soft", "strong", "hard", "glad", "sad", "happy", "easy",
-                    "true", "real", "simple", "gentle", "bright", "dark", "full",
-                    "open", "still", "late", "early", "low", "long", "deep", "new"
-                };
-                adj = choose(POS::ADJ, common_adjectives, be, adj_aim, used,
-                             "complement", s);
-            }
-            if (adj.empty()) {
-                s.clear();
-                linking = false;
-            } else {
-                s.push_back(adj);
-                used.insert(adj);
-            }
-        }
-
-        if (!linking) {
-            // The subject goes in first, so the brain reads the words
-            // that are already on the page before it scores the verb.
-            addSubject(s, subj);
-            std::string after = s.empty() ? TURN : s.back();
-            std::string verb = choose(POS::VERB, prompt_verbs, after, aim, used,
-                                      "verb", s);
-            if (verb.empty() || verb == "be") verb = "listen";
-            const std::string finite = finiteVerb(verb, subj);
-
-            s.push_back(finite);
-            used.insert(verb);
-            used.insert(finite);
-
-            std::string object;
-            for (const std::string& n : prompt_nouns) {
-                if (n == subj || used.count(n) != 0) continue;
-                object = n;
-                break;
-            }
-
-            if (takesObject(verb)) {
-                if (object.empty())
-                    object = choose(POS::NOUN, {}, finite, aim, used, "object", s);
-                if (!object.empty()) addNounPhrase(s, object, true);
-            } else {
-                std::string prep = verbPrep(verb);
-                if (prep.empty() && !prompt_preps.empty()) prep = prompt_preps.front();
-                if (!prep.empty()) {
-                    if (object.empty())
-                        object = choose(POS::NOUN, {}, prep, aim, used, "complement", s);
-                    if (!object.empty()) {
-                        s.push_back(prep);
-                        addNounPhrase(s, object, false);
-                    }
-                }
-            }
-
-            // The prompt's own place phrase, when it still fits.
-            if (s.size() + 3 <= 14 && !prompt_prep.empty() && !prompt_pp_obj.empty() &&
-                prompt_pp_obj != subj && used.count(prompt_pp_obj) == 0 && rng_() % 3 != 0) {
-                s.push_back(prompt_prep);
-                addNounPhrase(s, prompt_pp_obj, false);
-            }
-        }
-        return s;
-    };
-
-    // ── The plan ────────────────────────────────────────────────────────────
-    std::string subject;
-    if (!possessive_subject.empty())  subject = possessive_subject;
-    else if (user_self)              subject = "you";
-    else if (iris_addressed)         subject = "i";
-    else if (!prompt_nouns.empty())  subject = prompt_nouns.front();
-    else                             subject = "i";
-
-    const bool prefer_linking = !prompt_adjs.empty() || prompt_verbs.empty();
-    (void)open_context;
-    std::vector<std::string> first = buildClause(subject, prefer_linking);
-    if (first.empty()) first = buildClause("i", true);
-
+    std::set<std::string> answered;
+    std::set<std::string> spoken;
+    std::vector<ReasonStep> steps;
     std::vector<std::vector<std::string>> sentences;
-    std::vector<std::string> second;
-    std::string subject2;
-    std::string unused_noun;
-    for (const std::string& n : prompt_nouns)
-        if (n != subject && used.count(n) == 0) { unused_noun = n; break; }
-    // With no second prompt noun, a noun on the workspace can carry the
-    // second clause: it is what the system is thinking about right now.
-    if (unused_noun.empty())
-        for (const std::string& a : field_.anchors)
-            if (a != subject && isNounWord(a) && used.count(a) == 0) {
-                unused_noun = a;
-                break;
+    std::vector<std::string> sentence;
+    int total = 0;
+    const int max_sentences = 1;
+
+    for (int si = 0; si < max_sentences && total < target_len; ++si) {
+        sentence.clear();
+        std::deque<std::string> ctx;
+        if (si == 0) {
+            ctx = open_context;
+        } else {
+            ctx.push_back(TURN);
+        }
+        const int cap_here = std::min(24, target_len - total);
+
+        for (int n = 0; n < cap_here; ++n) {
+            // Every word in reach is scored once by geometry, by the
+            // transitions and by the brain. Then one word is drawn. There is
+            // no subject slot, no verb slot and no sentence pattern.
+            stage = 1;
+            std::vector<Candidate> pool = rank(ctx, aim, 60);
+            stage = 2;
+            if (pool.empty()) break;
+
+            struct Pick {
+                std::string word;
+                double score = 0.0;
+                double semantic = 0.0;
+                double context = 0.0;
+                double cover = 0.0;
+            };
+            std::vector<Pick> picks;
+            double top = -1e9;
+            for (const Candidate& c : pool) {
+                if (c.word.empty() || c.word == TURN) continue;
+                if (!sentence.empty() && sentence.back() == c.word) continue;
+                if (sentence.size() >= 3) {
+                    const std::string& a = sentence[sentence.size() - 2];
+                    const std::string& b = sentence[sentence.size() - 1];
+                    bool repeated = false;
+                    for (std::size_t i = 0; i + 2 < sentence.size(); ++i)
+                        if (sentence[i] == a && sentence[i + 1] == b &&
+                            sentence[i + 2] == c.word) { repeated = true; break; }
+                    if (repeated) continue;
+                }
+                // A grammar gate, not a slot: two determiners do not stand
+                // together, and a sentence does not open on a preposition or
+                // a conjunction.
+                if (!sentence.empty() && isDeterminer(sentence.back()) &&
+                    isDeterminer(c.word)) continue;
+                if (sentence.empty() &&
+                    (prepositionSet().count(c.word) != 0 ||
+                     conjunctionSet().count(c.word) != 0)) continue;
+                // A possessive of a name ("espn's") is not a word the reply
+                // needs. It is a fragment of a sentence, not of a meaning.
+                if (c.word.size() > 2 && c.word.compare(c.word.size() - 2, 2, "'s") == 0)
+                    continue;
+
+                Pick p;
+                p.word = c.word;
+                p.semantic = c.semantic;
+                p.context = c.context;
+                for (const std::string& t : targets) {
+                    if (answered.count(t) != 0) continue;
+                    p.cover = std::max(p.cover, answers(c.word, t));
+                }
+                p.score = c.score + 0.32 * p.cover;
+                // A word that never followed the last one is a guess. It is
+                // allowed for the opening, but inside a sentence it has to
+                // beat a word that does follow.
+                if (!sentence.empty() && c.context <= 0.0) p.score -= 0.30;
+                if (spoken.count(c.word) != 0) p.score -= 0.15;
+                if (std::find(recent_subjects_.begin(), recent_subjects_.end(),
+                              c.word) != recent_subjects_.end())
+                    p.score -= 0.10;
+                if (!sentence.empty() && isDeterminer(sentence.back()) &&
+                    !isFunctionWord(c.word))
+                    p.score += 0.10;
+                top = std::max(top, p.score);
+                picks.push_back(p);
+            }
+            if (picks.empty()) break;
+
+            stage = 3;
+            const double spread = 0.05 + 0.09 * temp;
+            std::vector<double> weight(picks.size(), 0.0);
+            double sum = 0.0;
+            for (std::size_t i = 0; i < picks.size(); ++i) {
+                weight[i] = std::exp((picks[i].score - top) / spread);
+                sum += weight[i];
+            }
+            std::uniform_real_distribution<double> draw(0.0, sum > 0.0 ? sum : 1.0);
+            double r = draw(rng_);
+            std::size_t pick = 0;
+            for (std::size_t i = 0; i < picks.size(); ++i) {
+                r -= weight[i];
+                if (r <= 0.0) { pick = i; break; }
             }
 
+            stage = 4;
+            const std::string word = picks[pick].word;
+            const std::string after = ctx.back();
+            sentence.push_back(word);
+            spoken.insert(word);
+            ctx.push_back(word);
+            total++;
 
-    // A second clause is only added when it carries a noun of the input that
-    // the first clause has not used yet. A clause with no new input in it is
-    // only a filler, and a short clean sentence reads better than filler.
-    if ((int)first.size() <= 20 && !unused_noun.empty()) {
-        subject2 = unused_noun;
-        second = buildClause(subject2, true);
-        if (second.size() < 3) second.clear();
-    }
-    // With no new noun to build on, the reply does not stop at one short
-    // clause: the system adds what it makes of the prompt, in its own voice.
-    if (second.empty() && (int)first.size() < 12) {
-        std::vector<std::string> s2 = buildClause("i", false);
-        if (s2.size() >= 4 && s2 != first) second = std::move(s2);
-    }
+            for (const std::string& t : targets)
+                if (answered.count(t) == 0 && answers(word, t) > 0.55) answered.insert(t);
 
-    const int total_words = (int)first.size() + (int)second.size();
-    if (!second.empty() && total_words > 17 && first.size() >= 5 && second.size() >= 5) {
-        sentences.push_back(first);
-        sentences.push_back(second);
-    } else if (!second.empty()) {
-        std::string conj = percept.valence < -0.15 ? "but" : "and";
-        std::vector<std::string> joined = first;
-        joined.push_back(conj);
-        joined.insert(joined.end(), second.begin(), second.end());
-        sentences.push_back(joined);
-    } else {
-        sentences.push_back(first);
-    }
+            std::ostringstream why;
+            why << "word '" << word << "': meaning "
+                << std::fixed << std::setprecision(2) << picks[pick].semantic
+                << ", follows '" << after << "' (" << picks[pick].context << ")";
+            if (picks[pick].cover > 0.0) why << ", answers an input word";
+            steps.push_back(ReasonStep{word, why.str(), picks[pick].score});
 
-    // Remember the content nouns of this reply that the prompt did not ask
-    // about. The next reply will not use them as filler.
-    for (const auto& s : sentences) {
-        for (const std::string& w : s) {
-            if (isFunctionWord(w) || isDeterminer(w)) continue;
-            if (std::find(focus_.begin(), focus_.end(), w) != focus_.end()) continue;
-            if (std::find(recent_subjects_.begin(), recent_subjects_.end(), w) !=
-                recent_subjects_.end()) continue;
-            recent_subjects_.push_back(w);
-        }
-    }
-    while (recent_subjects_.size() > 24) recent_subjects_.pop_front();
-
-    // A noun that already stands in a sentence is answered, even when the
-    // word that carried it was not the one the coverage tracker saw.
-    for (const std::string& t : answer_targets) {
-        for (const auto& s : sentences) {
-            for (const std::string& w : s)
-                if (w == t || answers(w, t) > 0.55) { answered[t] = true; break; }
-            if (answered[t]) break;
-        }
-    }
-
-    // A content noun of the input still open after that gets a short clause
-    // of its own, while there is room for it. Only a noun can carry a clause
-    // of its own: a verb or an adjective is already answered inside the
-    // sentence, and a bare clause for it would read as a fragment.
-    {
-        int total_now = 0;
-        for (const auto& s : sentences) total_now += (int)s.size();
-
-        // Each open input noun is a clause of its own. After those, a noun the
-        // workspace is holding right now can carry one, but only a word the
-        // language has already used with an article: a word that has never
-        // stood behind "the" is not a noun, and a clause built on it is filler
-        // rather than an answer. No noun already spoken is used twice, so the
-        // longer reply keeps moving instead of going round.
-        std::vector<std::pair<std::string, bool>> extra_subjects;  // word, workspace
-        for (const std::string& t : answer_targets)
-            if (!answered[t] && t != subject && isNounWord(t) && used.count(t) == 0)
-                extra_subjects.emplace_back(t, false);
-        auto seenWithArticle = [&](const std::string& w) {
-            for (const char* art : {"the", "a", "an"}) {
-                auto row = next1_.find(art);
-                if (row != next1_.end() && row->second.count(w) != 0) return true;
-            }
-            return false;
-        };
-        // A workspace noun carries a clause only when it belongs to this
-        // prompt: it has stood beside the prompt's words before, or it sits
-        // near the aim on the plane. An unrelated word from the workspace is
-        // filler, and filler is what makes a reply read as junk.
-        const Plane aim_place{dot(aim, plane_e1_), dot(aim, plane_e2_)};
-        for (const std::string& a : field_.anchors) {
-            if (a == subject || used.count(a) != 0 || !isNounWord(a)) continue;
-            if (!seenWithArticle(a)) continue;
-            const bool relates = associated(a) > 0.0 ||
-                                 proximity(planeOf(a), aim_place) > 0.55;
-            if (!relates) continue;
-            bool seen = false;
-            for (const auto& e : extra_subjects) seen = seen || e.first == a;
-            if (seen) continue;
-            extra_subjects.emplace_back(a, true);
+            // The corpus decides when a sentence ends: a word that often
+            // closes a sentence can close this one.
+            if (sentence.size() >= 8 && endProbability(word) > 0.10) break;
+            if (endProbability(word) > 0.45) break;
+            if (sentence.size() >= 14) break;
         }
 
-        auto saidRecently = [&](const std::string& w) {
-            return std::find(recent_subjects_.begin(), recent_subjects_.end(), w) !=
-                   recent_subjects_.end();
-        };
-        int target_used = 0, workspace_used = 0;
-        for (const auto& e : extra_subjects) {
-            // A workspace noun that already carried the previous reply is
-            // left out, so the answer moves instead of standing still.
-            if (e.second && saidRecently(e.first)) continue;
-            if (e.second ? workspace_used >= 1 : target_used >= 3) continue;
-            if (total_now + 3 > 40) break;
-            std::vector<std::string> clause = buildClause(e.first, true);
-            if (clause.size() < 3) continue;
-            if (total_now + (int)clause.size() > 40) break;
-            total_now += (int)clause.size();
-            sentences.push_back(std::move(clause));
-            answered[e.first] = true;
-            if (e.second) ++workspace_used; else ++target_used;
+        // A sentence does not end on glue, and a sentence of one function
+        // word is not kept.
+        while (!sentence.empty() &&
+               (isFunctionWord(sentence.back()) || isDeterminer(sentence.back())))
+            sentence.pop_back();
+        if (sentence.size() < 2) continue;
+        if (sentence.size() == 2 && isFunctionWord(sentence.front())) continue;
+
+        total = 0;
+        for (const auto& s : sentences) total += (int)s.size();
+        total += (int)sentence.size();
+        sentences.push_back(sentence);
+        if (total >= target_len) break;
+    }
+
+    // A reply of one word is still a reply, but only when it carries meaning.
+    if (sentences.empty()) {
+        std::vector<Candidate> pool = rank(open_context, aim, 20);
+        for (const Candidate& c : pool) {
+            if (c.word.empty() || c.word == TURN || isFunctionWord(c.word)) continue;
+            sentences.push_back({c.word});
+            steps.push_back(ReasonStep{c.word, "the only word the state offered", c.score});
+            break;
         }
     }
 
@@ -3219,23 +2328,22 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
     const double variety = content > 0
         ? (double)content_words.size() / (double)content : 0.0;
 
-    // How much of the input the reply answered, word by word.
     int answered_count = 0;
-    for (const std::string& t : answer_targets) {
-        bool hit = false;
-        for (const auto& s : sentences) {
-            for (const std::string& w : s) {
-                if (w == t || answers(w, t) > 0.55) { hit = true; break; }
+    for (const std::string& t : targets) {
+        bool hit = answered.count(t) != 0;
+        if (!hit) {
+            for (const auto& s : sentences) {
+                for (const std::string& w : s) {
+                    if (answers(w, t) > 0.55) { hit = true; break; }
+                }
+                if (hit) break;
             }
-            if (hit) break;
         }
         if (hit) answered_count++;
     }
-    const double coverage = answer_targets.empty()
-        ? 1.0 : (double)answered_count / (double)answer_targets.size();
+    const double coverage = targets.empty()
+        ? 1.0 : (double)answered_count / (double)targets.size();
 
-    // How well each word follows the word before it. This is the flow of the
-    // sentence, read from the transitions the language has seen.
     double flow = 0.0;
     int flow_n = 0;
     for (const auto& s : sentences) {
@@ -3248,27 +2356,21 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
     }
     flow = flow_n > 0 ? std::min(1.0, 3.0 * flow / (double)flow_n) : 0.0;
 
-    double quality = 0.26 * std::min(1.0, (double)words_count / 34.0) +
-                     0.18 * variety +
-                     0.12 * std::min(1.0, (double)content / 10.0) +
+    // Flow and coverage carry the score: a reply that follows itself and
+    // answers the prompt is worth more than a long list of new words.
+    double quality = 0.22 * std::min(1.0, (double)words_count / 30.0) +
+                     0.10 * variety +
+                     0.10 * std::min(1.0, (double)content / 10.0) +
                      0.14 * std::min(1.0, (double)on_prompt / 3.0) +
-                     0.16 * coverage +
-                     0.14 * flow;
+                     0.18 * coverage +
+                     0.26 * flow;
     if (words_count < 12) quality -= 0.25;
     if (words_count > 48) quality -= 0.15;
 
     for (std::size_t i = 0; i < sentences.size(); ++i) {
-        std::string head_word;
-        for (const std::string& w : sentences[i])
-            if (!isDeterminer(w) && !isFunctionWord(w)) { head_word = w; break; }
-        if (head_word.empty()) head_word = subject;
         std::ostringstream note;
         note << "sentence " << (i + 1) << ": " << sentences[i].size()
-             << " words, built on '" << head_word << "'";
-        if (i + 1 < sentences.size())
-            note << "; the next sentence takes a new subject and a new verb";
-        else
-            note << "; the reply ends here";
+             << " words, generated word by word";
         out.sentence_steps.push_back(note.str());
     }
 
@@ -3280,12 +2382,17 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
     out.temperature = temp;
     {
         std::ostringstream plan;
-        plan << "planned " << sentences.size() << " sentence(s), " << words_count
-             << " words, from subject '" << subject << "'; answered "
-             << answered_count << " of " << answer_targets.size() << " input words";
+        plan << "generated " << words_count << " words in " << sentences.size()
+             << " sentence(s), one word at a time, with no slots and no "
+             << "templates; answered " << answered_count << " of "
+             << targets.size() << " input words";
         out.plan = plan.str();
     }
     return out;
+    } catch (const std::exception& e) {
+        fprintf(stderr, "[generate] stage %d: %s\n", stage, e.what());
+        throw;
+    }
 }
 
 std::string Language::speak(const Percept& percept) {
@@ -3294,7 +2401,7 @@ std::string Language::speak(const Percept& percept) {
 
     SemVec aim = stateVector(percept);
     std::deque<std::string> context{TURN};
-    Attempt best = composeFluent(context, aim, 18, percept);
+    Attempt best = generate(context, aim, 18, percept);
 
     last_plan_ = best.plan;
     token_reasoning_ = best.token_steps;

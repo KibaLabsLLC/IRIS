@@ -302,18 +302,15 @@ private:
         double temperature = 1.0;
         std::string plan;
     };
-    Attempt compose(const std::deque<std::string>& open_context, const SemVec& aim,
-                    int target_len, const Percept& percept);
-
-    // The fluent composer: a subject, a verb and a complement are chosen for
-    // their meaning, then inflected and joined by grammar. No sentence is
-    // stored anywhere and read back.
-    Attempt composeFluent(const std::deque<std::string>& open_context,
-                          const SemVec& aim, int target_len,
-                          const Percept& percept);
+    // The generator: one word at a time, from geometry, the transitions and
+    // the growing brain. No slot is filled and no sentence pattern is used.
+    Attempt generate(const std::deque<std::string>& open_context,
+                    const SemVec& aim, int target_len,
+                    const Percept& percept);
 
     std::map<std::string, Word> words_;
     std::map<std::string, double> unigram_;
+    double unigram_total_ = 0.0;   // kept in step with unigram_, read often
 
     // next1_["you"]["are"] — how often "are" directly followed "you"
     std::map<std::string, std::map<std::string, double>> next1_;
