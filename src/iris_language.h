@@ -87,6 +87,25 @@ struct Percept {
     double attention = 0.3;  // [0, 1]
 };
 
+// A memory hook: given the words of a prompt, give the place on the plane
+// that similar remembered exchanges occupy, and the words that carry it.
+// Returning false means "no memory applies".
+using MemoryGrounder = std::function<bool(const std::vector<std::string>&,
+                                          SemVec&, std::vector<std::string>&)>;
+
+// A next-word scorer from the transformer: given the context, return how well
+// a candidate fits what the transformer predicts, in [0, 1].
+using NextScorer = std::function<double(const std::deque<std::string>&,
+                                        const std::string&)>;
+
+// The observer's read of the system, fed back into the next reply.
+struct SelfState {
+    SemVec bias{};                 // where the self pulls the sentence
+    double temperature = 1.0;      // how far the sampler may wander
+    std::vector<std::string> anchors;  // words the observer wants in play
+    bool valid = false;
+};
+
 // One word that was considered for the next position.
 struct Candidate {
     std::string word;
@@ -96,6 +115,13 @@ struct Candidate {
     double topic    = 0.0;  // association with the words of the prompt
     double prior    = 0.0;  // how much the word is used at all
     double score    = 0.0;
+};
+
+// How one word was chosen, in the system's own words.
+struct ReasonStep {
+    std::string word;
+    std::string why;
+    double score = 0.0;
 };
 
 // Where the prompts that opened with a word sit on the plane.
@@ -122,6 +148,13 @@ public:
     // before boot, if at all.
     void setGrounder(Grounder g);
 
+    // The host may give the engine a memory to ground a prompt on, and the
+    // observer's read of the system to bias the next reply. Both are
+    // optional; unset hooks leave the engine unchanged.
+    void setMemoryGrounder(MemoryGrounder g);
+    void setSelfState(const SelfState& state);
+    void setNextScorer(NextScorer g);
+
     // The lexical signature of a spelling: a deterministic unit vector that
     // makes two different spellings different before either is grounded.
     static SemVec semanticFromSpelling(const std::string& word);
@@ -141,8 +174,18 @@ public:
     // reply, and the reply itself.
     void observeTurn(const std::string& prompt, const std::string& reply);
 
+    // Active training on the system's own data. A rehearsal adds the
+    // transitions of a reply it produced, at a weight below one user turn,
+    // so live speech stays the strongest signal.
+    void rehearse(const std::string& prompt, const std::string& reply,
+                  double weight = 0.35);
+
     // Produce an English reply to an input, given the current percept.
     std::string respond(const std::string& input, const Percept& percept);
+
+    // Say one sentence built from the state alone, with no input. Used when
+    // there is nothing to answer, never from a stored sentence.
+    std::string speak(const Percept& percept);
 
     // Rank the plausible words for the position after `context`, given the
     // semantic target the sentence is heading for. Exposed for inspection.
@@ -161,6 +204,12 @@ public:
     double      planeSigma() const { return plane_sigma_; }
     const std::string& lastPlan() const { return last_plan_; }
     const std::string& lastReply() const { return last_reply_; }
+
+    // The self-reasoning of the last reply: one step per token, one note per
+    // sentence, and one line that says why the kept attempt was kept.
+    const std::vector<ReasonStep>& lastTokenReasoning() const { return token_reasoning_; }
+    const std::vector<std::string>& lastSentenceReasoning() const { return sentence_reasoning_; }
+    const std::string& lastReasoningSummary() const { return reasoning_summary_; }
 
     static std::vector<std::string> tokenize(const std::string& text);
 
@@ -194,11 +243,20 @@ private:
     // One composition attempt: a reply in sentences, and how well it reads.
     struct Attempt {
         std::vector<std::vector<std::string>> sentences;
+        std::vector<ReasonStep> token_steps;
+        std::vector<std::string> sentence_steps;
         double quality = -1e9;
         std::string plan;
     };
     Attempt compose(const std::deque<std::string>& open_context, const SemVec& aim,
                     int target_len, const Percept& percept);
+
+    // The fluent composer: a subject, a verb and a complement are chosen for
+    // their meaning, then inflected and joined by grammar. No sentence is
+    // stored anywhere and read back.
+    Attempt composeFluent(const std::deque<std::string>& open_context,
+                          const SemVec& aim, int target_len,
+                          const Percept& percept);
 
     std::map<std::string, Word> words_;
     std::map<std::string, double> unigram_;
@@ -226,9 +284,15 @@ private:
     double cooc_total_ = 0.0;
 
     Grounder      grounder_;
+    MemoryGrounder memory_;
+    SelfState     self_;
+    NextScorer    next_scorer_;
     std::mt19937_64 rng_;
     std::string   last_plan_;
     std::string   last_reply_;
+    std::vector<ReasonStep> token_reasoning_;
+    std::vector<std::string> sentence_reasoning_;
+    std::string   reasoning_summary_;
     bool          booted_ = false;
     bool          vectors_dirty_ = true;
 };

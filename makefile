@@ -44,7 +44,10 @@ MODULE_SRCS := $(SRC)iris_language.cpp \
                $(SRC)memory_system.cpp \
                $(SRC)consciousness_coherence.cpp \
                $(SRC)goal_planning.cpp \
-               $(SRC)grammar_engine.cpp
+               $(SRC)grammar_engine.cpp \
+               $(SRC)introspection.cpp \
+               $(SRC)transformer_core.cpp \
+               $(SRC)boot_animation.cpp
 
 SRCS := $(MAIN_SRC) $(MODULE_SRCS)
 OBJS := $(patsubst $(SRC)%.cpp,$(OBJ)%$(OBJ_EXT),$(SRCS))
@@ -61,7 +64,10 @@ HEADERS := $(SRC)uac.h \
            $(SRC)memory_system.h \
            $(SRC)consciousness_coherence.h \
            $(SRC)goal_planning.h \
-           $(SRC)grammar_engine.h
+           $(SRC)grammar_engine.h \
+           $(SRC)introspection.h \
+           $(SRC)transformer_core.h \
+           $(SRC)boot_animation.h
 
 # Colors
 C_RESET := \033[0m

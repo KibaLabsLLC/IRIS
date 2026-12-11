@@ -1,5 +1,7 @@
 #include "agi_api.h"
 #include "module_integration.h"
+#include "introspection.h"
+#include "transformer_core.h"
 #include <sstream>
 #include <iomanip>
 
@@ -114,8 +116,19 @@ HttpResponse AGI_API::handle_chat(const HttpRequest& req) {
         std::string raw_response = generateResponse(message);
         std::string sanitized = sanitize_output(raw_response);
         
+        const iris::TransformerStats ts = iris::TransformerCore::get().stats();
         std::ostringstream oss;
-        oss << "{\"status\":\"ok\",\"response\":\"" << json_escape(sanitized) << "\"}";
+        oss << "{\"status\":\"ok\",\"response\":\"" << json_escape(sanitized)
+            << "\",\"self\":\"" << json_escape(iris::Observer::get().stateReport())
+            << "\",\"reason\":\"" << json_escape(iris::language().lastReasoningSummary())
+            << "\",\"plan\":\"" << json_escape(iris::language().lastPlan())
+            << "\",\"transformer\":{\"hidden_layers\":"
+            << iris::TransformerCore::HIDDEN_LAYERS
+            << ",\"dense_layers\":" << iris::TransformerCore::DENSE_ACTIVATION_LAYERS
+            << ",\"forwards\":" << ts.forwards
+            << ",\"attention_branches\":" << ts.attentionBranches
+            << ",\"feedforward_branches\":" << ts.feedforwardBranches
+            << ",\"learn_steps\":" << ts.learnSteps << "}}";
         resp.body = oss.str();
     } catch (const std::exception& e) {
         resp.body = "{\"status\":\"error\",\"message\":\"" + json_escape(e.what()) + "\"}";

@@ -129,6 +129,33 @@ loaded on the next start.
 
 ---
 
+## The transformer core
+
+[`src/transformer_core.{h,cpp}`](src/transformer_core.h) is the arithmetic core
+that scores what comes next.
+
+- **Heads and depth.** 145 hidden layers. Every layer has an attention branch
+  and a feedforward branch, computed **in parallel on the same input**.
+- **245 dense activation layers.** The first 100 hidden layers carry two SwiGLU
+  feedforward layers and the other 45 carry one: `100 × 2 + 45 × 1 = 245`.
+- **RoPE tokenizer.** The tokenizer turns words into tokens and gives every
+  position a rotation. Attention reads order from those rotations, not from a
+  position table.
+- **SwiGLU.** Every dense layer is `down(swish(up(x)) * gate(x))`.
+- **Semantic geometry.** A token embedding is the word's 32-dimensional
+  semantic vector. The attention adds the semantic-plane term of the context
+  to its own score.
+- **Semantic shape.** A vector is described by eight band energies, a radius,
+  an angle and a roughness. The next-word score uses the shape match as one
+  of its three terms: meaning, shape, and fit with the context.
+
+The deep stack is a fixed geometric map. Its output head learns online from
+the transitions I.R.I.S. observes, on each reply and on each rehearsal.
+The language core calls the transformer for every word it considers, and the
+score enters the choice with a weight of `0.18`.
+
+---
+
 ## The rest of the engine
 
 The repository still contains the cognitive substrate that surrounded the old
@@ -142,6 +169,54 @@ field and the token embeddings seed from it), but it no longer produces or reads
 language: every reply is chosen from the English lexicon and from the words the
 user has taught. The one thing the old language still does is provide a shape
 for a word through the semantic embedding, when one exists.
+
+---
+
+## Self-observation, memory and active training
+
+[`src/introspection.{h,cpp}`](src/introspection.h) holds three loops that run
+around the language core.
+
+**The observer** reads the state — valence, arousal, φ, attention, the size of
+the lexicon and the words learned — and compares it with its own running
+average. It gives the core a bias vector built from words (`steady`, `clear`,
+`heavy`, `wonder` and so on), a sampling temperature, and a few anchor words.
+The observer also reads every reply, writes one line about it (how many of the
+prompt's words stayed, how varied and how long it was), and updates its trust
+and calibration. Its last 64 notes are kept, and they are saved with the state.
+
+**The memory loop** keeps each exchange as an episode with a vector on the
+semantic plane. When a new prompt arrives, the loop finds the nearest
+remembered exchanges and returns their blended vector and up to two anchor
+words. That vector pulls the aim of the next reply before a word is chosen, so
+memory is a grounding point, not a separate chat log. Unused episodes fade; the
+store holds at most 256.
+
+**Active training** rehearses the system's own exchanges while it runs. Every
+100 generations the trainer picks a high-quality reply it produced, filters out
+repetitive and very short ones, and calls `Language::rehearse` with a weight of
+`0.10 + 0.35 × quality`. A rehearsal adds the transitions that reply took and
+the prompt-to-reply association, but below the weight of a live user turn. New
+input is still learned first, on every message.
+
+### Reasoning per token and per sentence
+
+The composer records why it chose each word: which term carried the choice
+(context, meaning, topic or use), the runner-up it beat, and both scores. When a
+sentence closes it writes a note (the closing word, whether it stayed on the
+prompt, and that the next sentence restarts from the prompt). At the end it says
+which of the three attempts it kept and why. These traces are available as
+`lastTokenReasoning()`, `lastSentenceReasoning()` and `lastReasoningSummary()`,
+and the chat API returns the summary.
+
+---
+
+## Boot animation
+
+The `I.R.I.S` aperture is drawn in ASCII at startup from the logo: a hexagonal
+ring of six blades around a dark centre, which opens, turns, and then types
+`I . R . I . S .` under it. Set `IRIS_NO_ANIM=1` to skip it, or run without a
+terminal and the compact static mark is printed instead.
 
 ---
 
@@ -199,7 +274,7 @@ The same conversation is available over HTTP at `http://localhost:8080`.
 | route | body | returns |
 |-------|------|---------|
 | `GET /` | — | the web client |
-| `POST /api/chat` | `{"message": "hello"}` | `{"status":"ok","response":"..."}` |
+| `POST /api/chat` | `{"message": "hello"}` | `{"status":"ok","response":"...","self":"...","reason":"..."}` |
 | `POST /api/save` | — | `{"status":"saved"}` |
 | `POST /api/load` | — | `{"status":"loaded"}` |
 
@@ -220,6 +295,9 @@ src/
   web_server.{h,cpp}      the HTTP server
   consciousness_*.{h,cpp} integrated information and coherence
   metacognition_module.*  self-model
+  introspection.*         self-observer, memory loop, active training
+  transformer_core.*      145-layer transformer, RoPE, SwiGLU, semantic shape
+  boot_animation.*        the ASCII I.R.I.S aperture at startup
   memory_system.*         episodic memory
   goal_planning.*         goals from valence
   grammar_engine.*        grammar helpers

@@ -12,6 +12,9 @@
 #include <sstream>
 #include "module_integration.h"
 #include "iris_language.h"
+#include "introspection.h"
+#include "transformer_core.h"
+#include "boot_animation.h"
 #include "uac.h"
 #include "state.h"
 #include "struct.h"
@@ -9896,6 +9899,20 @@ static void wirePredictionVecs(const vector<string>& tokens) {
     }
 }
 string generateResponse(const string& input) {
+    // The observer reads the state of the system and gives it back to the
+    // language core before the next reply is composed.
+    const string prev_prompt = conversation_history.empty() ? string() : conversation_history.back().user_input;
+    const string prev_reply  = conversation_history.empty() ? string() : conversation_history.back().synaptic_response;
+    try {
+        iris::SelfView self_view = iris::Observer::get().observe(
+            S.current_valence, HB_RXR1::aro_in, consciousness.phi_value, S.attention_focus,
+            prev_prompt, prev_reply,
+            iris::language().lexiconSize(), iris::language().learnedWordCount());
+        iris::Observer::get().feedBack(iris::language());
+        S.internal_thoughts.push_back("self: " + self_view.note);
+        if(S.internal_thoughts.size() > 10) S.internal_thoughts.erase(S.internal_thoughts.begin());
+    } catch(...) {}
+
     // The language core reads the text, grounds its words and answers.
     iris::Percept percept;
     percept.valence   = S.current_valence;
@@ -9910,9 +9927,11 @@ string generateResponse(const string& input) {
         reply = iris::language().respond(input, percept);
     } catch(const exception& e) {
         cerr << "[iris] language error: " << e.what() << endl;
-        reply = "I lost the thread of that. Say it again.";
+        try { reply = iris::language().speak(percept); } catch(...) { reply.clear(); }
     }
-    if(reply.empty()) reply = "I am here.";
+    if(reply.empty()) {
+        try { reply = iris::language().speak(percept); } catch(...) {}
+    }
 
     // Remember the exchange.
     ConversationTurn turn;
@@ -9931,6 +9950,36 @@ string generateResponse(const string& input) {
         if((int)sentence_context_window.size() > CONTEXT_WINDOW_SIZE)
             sentence_context_window.pop_front();
     }
+
+    // The observer reads what was said, and the memory loop keeps the
+    // exchange as a grounding point for later prompts.
+    try {
+        const string self_note = iris::Observer::get().afterReply(input, reply);
+        S.internal_thoughts.push_back("after: " + self_note);
+        if(S.internal_thoughts.size() > 10) S.internal_thoughts.erase(S.internal_thoughts.begin());
+
+        std::set<string> prompt_words(turn.user_tokens.begin(), turn.user_tokens.end());
+        std::vector<string> reply_words = iris::Language::tokenize(reply);
+        std::set<string> distinct(reply_words.begin(), reply_words.end());
+        int on_prompt = 0;
+        for(const string& w : distinct)
+            if(prompt_words.count(w) != 0) on_prompt++;
+        double overlap = std::min(1.0, (double)on_prompt / 2.0);
+        double variety = reply_words.empty() ? 0.0 : (double)distinct.size() / (double)reply_words.size();
+        double length  = std::min(1.0, (double)reply_words.size() / 8.0);
+        double quality = std::max(0.0, std::min(1.0,
+            0.45 * overlap + 0.30 * variety + 0.25 * length));
+
+        iris::MemoryLoop::get().record(input, reply, turn.user_tokens,
+                                       S.current_valence, consciousness.phi_value, quality);
+
+        // The transformer learns the transition it just took.
+        std::vector<std::string> transformer_ctx = turn.user_tokens;
+        transformer_ctx.push_back(iris::TURN);
+        std::vector<std::string> transformer_words = iris::Language::tokenize(reply);
+        if (!transformer_words.empty())
+            iris::TransformerCore::get().learn(transformer_ctx, transformer_words.front());
+    } catch(...) {}
 
     // The words that were spoken still reach the sensory field.
     try { tpGroundingPulse(); } catch(...) {}
@@ -11077,6 +11126,16 @@ void sv(const string& f) {
     o << "IRIS_LANGUAGE_BEGIN\n";
     iris::language().save(o);
     o << "IRIS_LANGUAGE_END\n";
+
+    // ===== MEMORY LOOP (episodes that ground later prompts) =====
+    o << "IRIS_MEMORY_BEGIN\n";
+    iris::MemoryLoop::get().save(o);
+    o << "IRIS_MEMORY_END\n";
+
+    // ===== SELF-OBSERVER (journal and trust) =====
+    o << "IRIS_OBSERVER_BEGIN\n";
+    iris::Observer::get().save(o);
+    o << "IRIS_OBSERVER_END\n";
     
     o.close();
     cout << "[Saved " << S.N.size() << " neurons, " 
@@ -11102,6 +11161,14 @@ void ld(const string& f) {
         // The learned language is loaded as a block of its own.
         if(l == "IRIS_LANGUAGE_BEGIN") {
             try { iris::language().load(i); } catch(...) {}
+            continue;
+        }
+        if(l == "IRIS_MEMORY_BEGIN") {
+            try { iris::MemoryLoop::get().load(i); } catch(...) {}
+            continue;
+        }
+        if(l == "IRIS_OBSERVER_BEGIN") {
+            try { iris::Observer::get().load(i); } catch(...) {}
             continue;
         }
         
@@ -11848,10 +11915,11 @@ int draw_ui(int /*unused*/) {
     {
         char buf[256];
         snprintf(buf, sizeof(buf),
-            "  \xcf\x86 %.3f   valence %+.2f   words %lu   learned %lu   gen %d",
+            "  \xcf\x86 %.3f   valence %+.2f   words %lu   learned %lu   mem %lu   gen %d",
             consciousness.phi_value, S.current_valence,
             (unsigned long)iris::language().lexiconSize(),
             (unsigned long)iris::language().learnedWordCount(),
+            (unsigned long)iris::MemoryLoop::get().size(),
             S.g);
         string line(buf);
         if((int)line.size() > cols) line.resize((size_t)cols);
@@ -14160,6 +14228,10 @@ int main(){
         exit(0);
     });
 
+    // ── Boot animation ────────────────────────────────────────────────────
+    // The aperture opens, then the letters of the name type themselves.
+    iris::playBootAnimation();
+
     // ── Splash ────────────────────────────────────────────────────────────
     fprintf(stdout,
         "\033[1;36m  I.R.I.S\033[0m  \033[0;37mby Kiba Labs, LLC\033[0m\n"
@@ -14239,6 +14311,21 @@ int main(){
                 return true;
             });
             iris::language().boot();
+            // Memory grounds a new prompt on the exchanges nearest to it.
+            iris::language().setMemoryGrounder([](const std::vector<std::string>& words,
+                                                  iris::SemVec& out,
+                                                  std::vector<std::string>& anchors) {
+                return iris::MemoryLoop::get().ground(words, out, anchors);
+            });
+            // Every word choice also reads the transformer's next state.
+            iris::language().setNextScorer([](const std::deque<std::string>& context,
+                                              const std::string& word) {
+                return iris::TransformerCore::get().score(context, word);
+            });
+            boot_ok(("Transformer online — " +
+                     to_string(iris::TransformerCore::HIDDEN_LAYERS) + " hidden layers, " +
+                     to_string(iris::TransformerCore::DENSE_ACTIVATION_LAYERS) +
+                     " dense activation layers").c_str());
             boot_ok(("I.R.I.S language core online — " +
                      to_string(iris::language().lexiconSize()) + " words").c_str());
         } catch(const exception& e) {
@@ -14375,6 +14462,29 @@ int main(){
                     try {
                         for(auto& goal : goal_system)
                             goal.second.valence_alignment = S.current_valence;
+                    } catch(...) {}
+                }
+
+                // === SELF-OBSERVATION, MEMORY AND ACTIVE TRAINING ===
+                if(S.g % 50 == 0) {
+                    try {
+                        const string last_p = conversation_history.empty() ? string() : conversation_history.back().user_input;
+                        const string last_r = conversation_history.empty() ? string() : conversation_history.back().synaptic_response;
+                        iris::Observer::get().observe(
+                            S.current_valence, HB_RXR1::aro_in, consciousness.phi_value,
+                            S.attention_focus, last_p, last_r,
+                            iris::language().lexiconSize(), iris::language().learnedWordCount());
+                        iris::Observer::get().feedBack(iris::language());
+                    } catch(...) {}
+                    try { iris::MemoryLoop::get().tick(); } catch(...) {}
+                }
+                if(S.g % 100 == 0) {
+                    try {
+                        const string note = iris::SelfTrainer::get().step();
+                        if(!note.empty()) {
+                            S.internal_thoughts.push_back("train: " + note);
+                            if(S.internal_thoughts.size() > 10) S.internal_thoughts.erase(S.internal_thoughts.begin());
+                        }
                     } catch(...) {}
                 }
 
