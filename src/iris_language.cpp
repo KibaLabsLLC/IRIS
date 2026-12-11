@@ -191,7 +191,10 @@ const std::set<std::string>& adjectiveSet() {
         "afraid", "angry", "wide", "slow", "fast", "loud", "sweet", "bitter",
         "plain", "strange", "familiar", "worth", "possible", "whole", "small", "big",
         "difficult", "grateful", "wonderful", "beautiful", "terrible", "important",
-        "interesting", "tired", "worried"};
+        "interesting", "tired", "worried", "green", "blue", "red", "yellow",
+        "black", "white", "brown", "grey", "gray", "pink", "purple", "orange",
+        "gold", "silver", "tall", "tiny", "huge", "thin", "thick", "narrow",
+        "clean", "dirty", "lucky", "proud", "shy", "brave", "fair"};
     return s;
 }
 
@@ -218,6 +221,25 @@ const std::set<std::string>& verbSet() {
         "cook", "sing", "draw", "paint", "love", "like", "hate", "miss", "care",
         "seem", "sound", "turn", "leave", "put", "share", "wonder", "wish", "hope",
         "use", "allow", "offer", "receive", "expect", "decide", "notice", "accept"};
+    return s;
+}
+
+// Irregular past forms. They are verbs, not nouns: "the brought" is wrong,
+// and a word that ends like a noun but is a verb must not take a noun slot.
+const std::set<std::string>& irregularVerbSet() {
+    static const std::set<std::string> s = {
+        "brought", "bought", "thought", "caught", "taught", "went", "gone",
+        "came", "saw", "seen", "said", "told", "made", "took", "taken",
+        "gave", "given", "found", "kept", "left", "felt", "heard", "held",
+        "met", "ran", "sat", "stood", "spoke", "spoken", "wrote", "written",
+        "lost", "paid", "sent", "built", "broke", "broken", "chose", "chosen",
+        "drew", "drawn", "drove", "driven", "ate", "eaten", "fell", "fallen",
+        "flew", "flown", "grew", "grown", "knew", "known", "threw", "thrown",
+        "wore", "worn", "won", "sold", "spent", "shut", "slept", "swam",
+        "swum", "began", "begun", "drank", "drunk", "sang", "sung", "rang",
+        "rung", "rose", "risen", "woke", "woken", "laid", "led", "fed",
+        "fought", "sought", "stuck", "struck", "swept", "wept", "dug", "hung",
+        "lit", "shot", "hid", "hidden"};
     return s;
 }
 
@@ -260,6 +282,7 @@ POS posOf(const std::string& w) {
     if (adverbSet().count(w) != 0) return POS::ADV;
     if (verbSet().count(w) != 0 || isVerb(w) || isBareVerb(w)) return POS::VERB;
     if (adjectiveSet().count(w) != 0) return POS::ADJ;
+    if (irregularVerbSet().count(w) != 0) return POS::OTHER;
     if (interjectionSet().count(w) != 0) return POS::INTERJ;
 
     const std::size_t n = w.size();
@@ -309,6 +332,22 @@ bool isPluralSubject(const std::string& s) {
         "others", "ones", "both", "many", "few", "places", "questions", "answers",
         "memories", "years", "days", "hours", "moments", "feelings", "thoughts"};
     return plural.count(s) != 0;
+}
+
+// A noun is read as plural when it ends in -s, unless it is a known
+// singular. This keeps the article in agreement: "the stories", not
+// "a stories".
+bool looksPlural(const std::string& w) {
+    if (w.size() < 3 || w.back() != 's') return false;
+    static const std::set<std::string> singular = {
+        "news", "means", "series", "species", "physics", "maths", "business",
+        "glass", "class", "grass", "process", "address", "success", "boss",
+        "loss", "cross", "dress", "kiss", "yes", "always", "perhaps"};
+    if (singular.count(w) != 0) return false;
+    if (w.compare(w.size() - 2, 2, "ss") == 0) return false;
+    if (w.compare(w.size() - 2, 2, "us") == 0) return false;
+    if (w.compare(w.size() - 2, 2, "is") == 0) return false;
+    return true;
 }
 
 bool isMassNoun(const std::string& w) {
@@ -1094,24 +1133,33 @@ Language& Language::get() {
 
 Language::Language() : rng_(std::random_device{}()) {}
 
+// Every public entry point takes the same lock. The HTTP handler and the
+// screen loop both drive the engine, and a reply takes many words: without
+// this, the observer can replace the self state while a sentence is being
+// built on it. The lock is recursive because respond() calls speak().
 void Language::setGrounder(Grounder g) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     grounder_ = std::move(g);
 }
 
 void Language::setMemoryGrounder(MemoryGrounder g) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     memory_ = std::move(g);
 }
 
 void Language::setSelfState(const SelfState& state) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     self_ = state;
 }
 
 void Language::setNextScorer(NextScorer g) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     next_scorer_ = std::move(g);
 }
 
 void Language::rehearse(const std::string& prompt, const std::string& reply,
                         double weight) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     weight = std::max(0.05, std::min(1.0, weight));
     std::vector<std::string> rt = tokenize(reply);
     if (rt.size() < 3) return;
@@ -1320,6 +1368,7 @@ void Language::learnDefinition(const std::string& text) {
 }
 
 void Language::observe(const std::string& text, bool from_user) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (from_user) learnDefinition(text);
 
     std::vector<std::string> toks = tokenize(text);
@@ -1415,6 +1464,7 @@ void Language::linkTurn(const std::string& prompt, const std::string& reply) {
 }
 
 void Language::observeTurn(const std::string& prompt, const std::string& reply) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     observe(prompt, true);
     observe(reply, false);
 
@@ -1784,6 +1834,9 @@ std::string Language::realize(const std::vector<std::vector<std::string>>& sente
                (cannot_end.count(clean.back()) != 0 || isBareVerb(clean.back())))
             clean.pop_back();
         if (clean.empty()) continue;
+        // A sentence that only kept a pronoun or another function word is not
+        // a sentence: "I." says nothing.
+        if (clean.size() < 2 && isFunctionWord(clean.front())) continue;
 
         std::string text;
         for (std::size_t i = 0; i < clean.size(); ++i) {
@@ -1834,6 +1887,7 @@ std::string sentenceStep(const std::vector<std::string>& sentence,
 }  // namespace
 
 std::string Language::respond(const std::string& input, const Percept& percept) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (!booted_) boot();
 
     std::string trimmed;
@@ -1966,6 +2020,7 @@ std::string Language::respond(const std::string& input, const Percept& percept) 
     target_len = std::max(10, std::min(26, target_len));
 
     focus_ = in_words;
+    answer_words_ = in_words;
     for (const std::string& a : memory_anchors)
         if (std::find(focus_.begin(), focus_.end(), a) == focus_.end())
             focus_.push_back(a);
@@ -1975,11 +2030,12 @@ std::string Language::respond(const std::string& input, const Percept& percept) 
                 focus_.push_back(a);
     }
     Attempt best;
-    for (int attempt = 0; attempt < 4; ++attempt) {
+    for (int attempt = 0; attempt < 5; ++attempt) {
         Attempt a = composeFluent(open_context, aim, target_len, percept);
         if (best.sentences.empty() || a.quality > best.quality) best = std::move(a);
     }
     focus_.clear();
+    answer_words_.clear();
 
     std::string reply = realize(best.sentences);
     if (reply.empty()) reply = speak(percept);
@@ -1995,7 +2051,7 @@ std::string Language::respond(const std::string& input, const Percept& percept) 
         std::ostringstream summary;
         summary << "kept the attempt that reads best (quality "
                 << std::fixed << std::setprecision(3) << best.quality
-                << " of 3): " << token_reasoning_.size() << " tokens in "
+                << " of 5): " << token_reasoning_.size() << " tokens in "
                 << best.sentences.size() << " sentence(s)";
         reasoning_summary_ = summary.str();
     }
@@ -2306,6 +2362,10 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
     std::vector<ReasonStep> steps;
 
     // ── What the prompt offers ──────────────────────────────────────────────
+    // Only the words of this turn's input count here. Memory and observer
+    // anchors pull the aim, but they are not part of what was asked.
+    const std::vector<std::string>& answer_source =
+        answer_words_.empty() ? focus_ : answer_words_;
     std::vector<std::string> prompt_nouns, prompt_adjs, prompt_verbs, prompt_preps;
     bool user_self = false, iris_addressed = false;
 
@@ -2328,22 +2388,19 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
     // corpus decides; there is no fixed list of nouns.
     auto isNounWord = [&](const std::string& w) {
         if (w.empty() || w == TURN) return false;
-        if (isFunctionWord(w) || isDeterminer(w) || pronounSet().count(w) != 0 ||
+        if (isFunctionWord(w) || isDeterminer(w) || determinerSet().count(w) != 0 ||
+            pronounSet().count(w) != 0 ||
             whSet().count(w) != 0 || prepositionSet().count(w) != 0 ||
             conjunctionSet().count(w) != 0 || auxiliarySet().count(w) != 0 ||
             interjectionSet().count(w) != 0 || adverbSet().count(w) != 0)
             return false;
         const POS p = posOf(w);
-        if (p == POS::NOUN) return true;
         if (p == POS::ADJ || p == POS::VERB) return doublesAs(w, POS::NOUN);
-        if (p == POS::OTHER) {
-            const std::size_t n = w.size();
-            if (n > 4 && (w.compare(n - 3, 3, "ing") == 0 || w.compare(n - 2, 2, "ed") == 0))
-                return false;
-        }
-        const double evidence = colloc("the", w) + colloc("a", w) + colloc("an", w) +
-                                colloc("your", w) + colloc("my", w);
-        return evidence > 0.02;
+        if (p == POS::OTHER) return false;
+        // A word that is neither a function word nor an inflected verb can
+        // fill a noun slot. The word classes in posOf() already keep the
+        // irregular verbs and the adjectives out.
+        return true;
     };
 
     auto baseForm = [&](const std::string& w) {
@@ -2365,7 +2422,7 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
         return w;
     };
 
-    for (const std::string& w : focus_) {
+    for (const std::string& w : answer_source) {
         if (w == "i" || w == "me" || w == "my" || w == "mine") user_self = true;
         if (w == "you" || w == "your" || w == "yours") iris_addressed = true;
         if (posOf(w) == POS::PREP) prompt_preps.push_back(w);
@@ -2391,24 +2448,74 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
     dedupe(prompt_verbs);
     dedupe(prompt_preps);
 
+    // ── Every content word of the input gets an answer ──────────────────────
+    // A content word of the prompt is a target. A target is answered when the
+    // reply uses that word or a word learned beside it. The choice of every
+    // word prefers a candidate that answers a target still open, so no part of
+    // the input is dropped. Function words carry the grammar and need no
+    // answer of their own.
+    std::vector<std::string> answer_targets;
+    for (const std::string& w : answer_source) {
+        if (w.size() < 2 || isDeterminer(w) || isFunctionWord(w)) continue;
+        if (std::find(answer_targets.begin(), answer_targets.end(), w) ==
+            answer_targets.end())
+            answer_targets.push_back(w);
+    }
+    if (answer_targets.size() > 8) answer_targets.resize(8);
+
+    std::map<std::string, bool> answered;
+    for (const std::string& t : answer_targets) answered[t] = false;
+
+    auto answers = [&](const std::string& w, const std::string& target) {
+        if (w == target) return 1.0;
+        auto wi = words_.find(w);
+        auto ti = words_.find(target);
+        if (wi == words_.end() || ti == words_.end()) return 0.0;
+        double link = 0.7 * proximity(wi->second.plane, ti->second.plane);
+        auto assoc = reply_topic_.find(w);
+        if (assoc != reply_topic_.end()) {
+            auto e = assoc->second.find(target);
+            if (e != assoc->second.end())
+                link = std::max(link, std::min(1.0, std::log1p(e->second) / 2.0));
+        }
+        return link;
+    };
+
+    auto openCoverage = [&](const std::string& w) {
+        double best = 0.0;
+        for (const std::string& t : answer_targets)
+            if (!answered[t]) best = std::max(best, answers(w, t));
+        return best;
+    };
+
+    auto cover = [&](const std::string& w) {
+        double best = 0.0;
+        std::string whom;
+        for (const std::string& t : answer_targets) {
+            const double v = answers(w, t);
+            if (v > best) { best = v; whom = t; }
+        }
+        if (!whom.empty() && best > 0.34) answered[whom] = true;
+    };
+
     // The noun the user called their own: "my boss", "our river".
     std::string possessive_subject;
-    for (std::size_t i = 0; i + 1 < focus_.size() && possessive_subject.empty(); ++i) {
-        if (focus_[i] != "my" && focus_[i] != "our") continue;
-        for (std::size_t j = i + 1; j < focus_.size(); ++j) {
-            const std::string base = baseForm(focus_[j]);
+    for (std::size_t i = 0; i + 1 < answer_source.size() && possessive_subject.empty(); ++i) {
+        if (answer_source[i] != "my" && answer_source[i] != "our") continue;
+        for (std::size_t j = i + 1; j < answer_source.size(); ++j) {
+            const std::string base = baseForm(answer_source[j]);
             if (isNounWord(base)) { possessive_subject = base; break; }
         }
     }
 
     // A preposition and its object from the prompt: "on the river".
     std::string prompt_prep, prompt_pp_obj;
-    for (std::size_t i = 0; i < focus_.size() && prompt_prep.empty(); ++i) {
-        if (posOf(focus_[i]) != POS::PREP) continue;
-        for (std::size_t j = i + 1; j < focus_.size(); ++j) {
-            const std::string base = baseForm(focus_[j]);
+    for (std::size_t i = 0; i < answer_source.size() && prompt_prep.empty(); ++i) {
+        if (posOf(answer_source[i]) != POS::PREP) continue;
+        for (std::size_t j = i + 1; j < answer_source.size(); ++j) {
+            const std::string base = baseForm(answer_source[j]);
             if (!isNounWord(base)) continue;
-            prompt_prep = focus_[i];
+            prompt_prep = answer_source[i];
             prompt_pp_obj = base;
             break;
         }
@@ -2429,7 +2536,20 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
                       const std::set<std::string>& banned,
                       const std::string& role,
                       const std::vector<std::string>& sentence) -> std::string {
-        struct Opt { std::string word; double score, semantic, context; };
+        // Every part of the score is kept apart until the whole slot is
+        // known, because "how well this word follows the last one" is only
+        // meaningful next to the other candidates for the same slot.
+        struct Opt {
+            std::string word;
+            double score = 0.0;
+            double semantic = 0.0;
+            double context = 0.0;
+            double assoc = 0.0;
+            double prior = 0.0;
+            double trans = 0.0;
+            double cover = 0.0;
+            bool preferred = false;
+        };
         std::vector<Opt> opts;
         std::set<std::string> seen;
         const Plane place{dot(target, plane_e1_), dot(target, plane_e2_)};
@@ -2439,6 +2559,18 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
             if (w.empty() || w == TURN || banned.count(w) != 0) return;
             if (used.count(w) != 0) return;
             if (!seen.insert(w).second) return;
+            // No word may close a three-word phrase that is already in this
+            // sentence. This is the no-repeat rule that stops a decoder from
+            // looping.
+            if (sentence.size() >= 2) {
+                const std::string& a = sentence[sentence.size() - 2];
+                const std::string& b = sentence[sentence.size() - 1];
+                for (std::size_t i = 0; i + 2 < sentence.size(); ++i) {
+                    if (sentence[i] == a && sentence[i + 1] == b &&
+                        sentence[i + 2] == w)
+                        return;
+                }
+            }
             if (want == POS::NOUN) {
                 if (!isNounWord(w)) return;
             } else if (!canBe(w, want)) {
@@ -2447,25 +2579,44 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
             auto it = words_.find(w);
             if (it == words_.end() || it->second.count == 0) return;
 
-            const double semantic = proximity(it->second.plane, place);
-            const double context = after.empty() || after == TURN
-                                       ? 0.0 : colloc(after, w);
-            double score = 0.34 * semantic + 0.28 * context +
-                           0.20 * std::min(1.0, associated(w) / 3.0) +
-                           0.06 * std::min(1.0,
-                               std::log1p((double)it->second.count) / 6.0);
-            if (posOf(w) != want) score -= 0.06;
-            if (std::find(preferred.begin(), preferred.end(), w) != preferred.end())
-                score += 0.12;
+            Opt o;
+            o.word = w;
+            o.semantic = proximity(it->second.plane, place);
+            o.context = after.empty() || after == TURN ? 0.0 : colloc(after, w);
+            o.assoc = std::min(1.0, associated(w) / 3.0);
+            o.prior = std::min(1.0, std::log1p((double)it->second.count) / 6.0);
             // The transformer's next-state prediction, with its semantic
             // shape term, joins the choice.
-            if (next_scorer_)
-                score += 0.18 * next_scorer_(window, w);
-            opts.push_back({w, score, semantic, context});
+            o.trans = next_scorer_ ? next_scorer_(window, w) : 0.0;
+            // A word that answers a part of the input still waiting for an
+            // answer is preferred over one that does not.
+            o.cover = openCoverage(w);
+            o.preferred =
+                std::find(preferred.begin(), preferred.end(), w) != preferred.end();
+            opts.push_back(std::move(o));
         };
         for (const std::string& w : preferred) consider(w);
         for (const auto& kv : words_) consider(kv.first);
         if (opts.empty()) return std::string();
+
+        // The conditional term is normalised against the best candidate for
+        // this slot. Without that, a semantic number in [0, 1] drowns a
+        // bigram probability in [0, 0.3] and the sentence stops following
+        // itself. The conditional now carries the most weight, as an n-gram
+        // model does, and meaning, the transformer and the input still steer.
+        double max_context = 0.0, max_cover = 0.0;
+        for (const Opt& o : opts) {
+            max_context = std::max(max_context, o.context);
+            max_cover = std::max(max_cover, o.cover);
+        }
+        for (Opt& o : opts) {
+            const double cn = max_context > 0.0 ? o.context / max_context : 0.0;
+            const double cv = max_cover > 0.0 ? o.cover / max_cover : 0.0;
+            o.score = 0.34 * cn + 0.20 * o.semantic + 0.10 * o.trans +
+                      0.12 * (o.preferred ? 1.0 : 0.0) + 0.08 * o.assoc +
+                      0.06 * o.prior + 0.10 * cv;
+            if (posOf(o.word) != want) o.score -= 0.06;
+        }
 
         std::sort(opts.begin(), opts.end(),
                   [](const Opt& a, const Opt& b) { return a.score > b.score; });
@@ -2484,6 +2635,8 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
             if (r <= 0.0) { pick = i; break; }
         }
 
+        cover(opts[pick].word);
+
         std::ostringstream why;
         why << role << " '" << opts[pick].word << "': meaning "
             << std::fixed << std::setprecision(2) << opts[pick].semantic;
@@ -2499,7 +2652,8 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
     auto addDeterminer = [&](std::vector<std::string>& s, const std::string& head) {
         const bool in_prompt =
             std::find(focus_.begin(), focus_.end(), head) != focus_.end();
-        if (in_prompt || isMassNoun(head) || isPluralSubject(head)) {
+        if (in_prompt || isMassNoun(head) || isPluralSubject(head) ||
+            looksPlural(head)) {
             s.push_back("the");
         } else {
             s.push_back(articleFor(head));
@@ -2674,12 +2828,17 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
     std::vector<std::vector<std::string>> sentences;
     std::vector<std::string> second;
     std::string subject2;
-    if ((int)first.size() < target_len - 2 && (int)first.size() <= 13) {
-        if (subject == "i")        subject2 = user_self ? "you"
-                                            : (rng_() % 2 == 0 ? "i" : "we");
-        else if (subject == "you") subject2 = "i";
-        else                        subject2 = (rng_() % 2 == 0) ? "i" : "we";
-        second = buildClause(subject2, false);
+    std::string unused_noun;
+    for (const std::string& n : prompt_nouns)
+        if (n != subject && used.count(n) == 0) { unused_noun = n; break; }
+
+
+    // A second clause is only added when it carries a noun of the input that
+    // the first clause has not used yet. A clause with no new input in it is
+    // only a filler, and a short clean sentence reads better than filler.
+    if ((int)first.size() <= 13 && !unused_noun.empty()) {
+        subject2 = unused_noun;
+        second = buildClause(subject2, true);
         if (second.size() < 3) second.clear();
     }
 
@@ -2688,14 +2847,45 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
         sentences.push_back(first);
         sentences.push_back(second);
     } else if (!second.empty()) {
-        std::string conj = percept.valence < -0.15 ? "but"
-                           : (rng_() % 4 == 0 ? "because" : "and");
+        std::string conj = percept.valence < -0.15 ? "but" : "and";
         std::vector<std::string> joined = first;
         joined.push_back(conj);
         joined.insert(joined.end(), second.begin(), second.end());
         sentences.push_back(joined);
     } else {
         sentences.push_back(first);
+    }
+
+    // A noun that already stands in a sentence is answered, even when the
+    // word that carried it was not the one the coverage tracker saw.
+    for (const std::string& t : answer_targets) {
+        for (const auto& s : sentences) {
+            for (const std::string& w : s)
+                if (w == t || answers(w, t) > 0.55) { answered[t] = true; break; }
+            if (answered[t]) break;
+        }
+    }
+
+    // A content noun of the input still open after that gets a short clause
+    // of its own, while there is room for it. Only a noun can carry a clause
+    // of its own: a verb or an adjective is already answered inside the
+    // sentence, and a bare clause for it would read as a fragment.
+    {
+        int total_now = 0;
+        for (const auto& s : sentences) total_now += (int)s.size();
+        int extra_count = 0;
+        for (const std::string& t : answer_targets) {
+            if (extra_count >= 2) break;
+            if (answered[t] || t == subject) continue;
+            if (!isNounWord(t)) continue;
+            std::vector<std::string> clause = buildClause(t, true);
+            if (clause.size() < 3) continue;
+            if (total_now + (int)clause.size() > 32) break;
+            total_now += (int)clause.size();
+            sentences.push_back(std::move(clause));
+            answered[t] = true;
+            ++extra_count;
+        }
     }
 
     // ── How well the reply reads ────────────────────────────────────────────
@@ -2715,17 +2905,53 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
 
     const double variety = content > 0
         ? (double)content_words.size() / (double)content : 0.0;
-    double quality = 0.32 * std::min(1.0, (double)words_count / 14.0) +
-                     0.24 * variety +
-                     0.16 * std::min(1.0, (double)content / 6.0) +
-                     0.18 * std::min(1.0, (double)on_prompt / 2.0);
+
+    // How much of the input the reply answered, word by word.
+    int answered_count = 0;
+    for (const std::string& t : answer_targets) {
+        bool hit = false;
+        for (const auto& s : sentences) {
+            for (const std::string& w : s) {
+                if (w == t || answers(w, t) > 0.55) { hit = true; break; }
+            }
+            if (hit) break;
+        }
+        if (hit) answered_count++;
+    }
+    const double coverage = answer_targets.empty()
+        ? 1.0 : (double)answered_count / (double)answer_targets.size();
+
+    // How well each word follows the word before it. This is the flow of the
+    // sentence, read from the transitions the language has seen.
+    double flow = 0.0;
+    int flow_n = 0;
+    for (const auto& s : sentences) {
+        std::string prev = TURN;
+        for (const std::string& w : s) {
+            flow += colloc(prev, w);
+            flow_n++;
+            prev = w;
+        }
+    }
+    flow = flow_n > 0 ? std::min(1.0, 3.0 * flow / (double)flow_n) : 0.0;
+
+    double quality = 0.26 * std::min(1.0, (double)words_count / 14.0) +
+                     0.18 * variety +
+                     0.12 * std::min(1.0, (double)content / 6.0) +
+                     0.14 * std::min(1.0, (double)on_prompt / 2.0) +
+                     0.16 * coverage +
+                     0.14 * flow;
     if (words_count < 8) quality -= 0.25;
     if (words_count > 26) quality -= 0.15;
 
     for (std::size_t i = 0; i < sentences.size(); ++i) {
+        std::string head_word;
+        for (const std::string& w : sentences[i])
+            if (!isDeterminer(w) && !isFunctionWord(w)) { head_word = w; break; }
+        if (head_word.empty()) head_word = subject;
         std::ostringstream note;
         note << "sentence " << (i + 1) << ": " << sentences[i].size()
-             << " words, built on '" << (i == 0 ? subject : subject2) << "'";
+             << " words, built on '" << head_word << "'";
         if (i + 1 < sentences.size())
             note << "; the next sentence takes a new subject and a new verb";
         else
@@ -2739,13 +2965,15 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
     {
         std::ostringstream plan;
         plan << "planned " << sentences.size() << " sentence(s), " << words_count
-             << " words, from subject '" << subject << "'";
+             << " words, from subject '" << subject << "'; answered "
+             << answered_count << " of " << answer_targets.size() << " input words";
         out.plan = plan.str();
     }
     return out;
 }
 
 std::string Language::speak(const Percept& percept) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (!booted_) boot();
 
     SemVec aim = stateVector(percept);
@@ -2761,6 +2989,7 @@ std::string Language::speak(const Percept& percept) {
 }
 
 void Language::boot() {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (booted_) return;
     booted_ = true;
 
@@ -2790,6 +3019,7 @@ std::size_t Language::learnedWordCount() const {
 }
 
 void Language::save(std::ostream& out) const {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     out << "IRIS2\n";
     out << std::setprecision(17);
 
@@ -2833,6 +3063,7 @@ void Language::save(std::ostream& out) const {
 }
 
 bool Language::load(std::istream& in) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     std::string line;
     if (!std::getline(in, line)) return false;
     if (line.rfind("IRIS2", 0) != 0) return false;

@@ -34,6 +34,7 @@
 #include <functional>
 #include <istream>
 #include <map>
+#include <mutex>
 #include <ostream>
 #include <random>
 #include <string>
@@ -274,6 +275,9 @@ private:
     // long answer on its subject.
     std::map<std::string, std::map<std::string, double>> reply_topic_;
     std::vector<std::string> focus_;  // the input words being answered
+    // The words of this turn's input alone, without memory or observer
+    // anchors. Every one of them must get an answer.
+    std::vector<std::string> answer_words_;
 
     // The semantic plane: two orthonormal directions and the spread of the
     // tokens around the centre of the plane.
@@ -288,6 +292,9 @@ private:
     SelfState     self_;
     NextScorer    next_scorer_;
     std::mt19937_64 rng_;
+    // The host drives the engine from the screen loop and the HTTP handler.
+    // One lock keeps a reply whole while either of them speaks.
+    mutable std::recursive_mutex mutex_;
     std::string   last_plan_;
     std::string   last_reply_;
     std::vector<ReasonStep> token_reasoning_;

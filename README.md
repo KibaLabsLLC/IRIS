@@ -100,10 +100,36 @@ sentences. A sentence ends where sentences tend to end in the language seen so
 far (`endProbability`), and a new sentence restarts from the prompt so it stays
 on the subject.
 
-Each reply is composed **three times** and the attempt that reads best is kept.
-An attempt is scored by the average probability of its words, their average
-proximity to the subject, the number of repeated words, the number of fragments,
-and whether it ends on a word that closes a sentence.
+Each reply is composed **five times** and the attempt that reads best is kept.
+An attempt is scored by its length, its variety, its content, how many of the
+input's words it answered, and its flow: how well each word follows the word
+before it in the transitions the language has seen. Counts, not opinions.
+
+Inside a clause, each slot is filled in turn. The conditional probability of a
+candidate given the word already in front of it is normalised against the best
+candidate for that slot, so the best follower scores `1.0` and the rest score
+below it. That term carries the largest weight (`0.34`); meaning (`0.20`), the
+transformer's next state (`0.10`), the words of the input (`0.12`), association
+with the prompt (`0.08`), prior use (`0.06`) and coverage of the input (`0.10`)
+fill the rest. Without the normalisation a bigram probability in `[0, 0.3]`
+would be drowned by a semantic number in `[0, 1]`, and a sentence would stop
+following itself.
+
+### Answering every word of the input
+
+Every content word of the input is a **target**. A target is answered when the
+reply uses it, or a word learned beside it:
+
+- each word choice prefers a candidate that answers a target still open,
+- a noun the first clause did not use becomes the subject of the second clause,
+- a noun that is still open after that gets a short clause of its own,
+- a three-word phrase may not repeat inside a sentence, so the decoder does not
+  loop,
+- the article agrees with the noun: `the stories`, not `a stories`.
+
+The plan line reports the result, for example `answered 6 of 8 input words`.
+Function words (`the`, `is`, `you`) carry the grammar and need no answer of
+their own.
 
 The candidates are sampled from a softmax over the top of the pool, so I.R.I.S is
 not deterministic. A short grammar gate removes the worst output (`the the`,
@@ -123,6 +149,14 @@ Every input is learned before it is answered:
 The completed exchange is linked so the next prompt continues the conversation.
 I.R.I.S does **not** learn its own wording: a model that echoes itself only ever
 says one thing.
+
+### One speaker at a time
+
+The screen loop and the HTTP handler both drive the language core. Every public
+entry point (`respond`, `speak`, `observe`, `rehearse`, `save`, `load`, the
+hooks) takes one recursive lock, so a reply is never built while the observer
+replaces the self state under it. This is what keeps a long reply whole when a
+request arrives while the screen is ticking.
 
 The learned language is saved with the rest of the state in `state.dat` and
 loaded on the next start.
