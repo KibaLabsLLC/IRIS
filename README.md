@@ -108,10 +108,10 @@ before it in the transitions the language has seen. Counts, not opinions.
 Inside a clause, each slot is filled in turn. The conditional probability of a
 candidate given the word already in front of it is normalised against the best
 candidate for that slot, so the best follower scores `1.0` and the rest score
-below it. That term carries the largest weight (`0.34`); meaning (`0.20`), the
-transformer's next state (`0.10`), the words of the input (`0.12`), association
-with the prompt (`0.08`), prior use (`0.06`) and coverage of the input (`0.10`)
-fill the rest. Without the normalisation a bigram probability in `[0, 0.3]`
+below it. That term carries `0.26`; meaning on the semantic plane carries
+`0.30`, the RNN brain's next-token score `0.10` to `0.36` (set by phi), the
+words of the input `0.08` to `0.16`, association with the prompt `0.06`, prior
+use `0.05` and coverage of the input `0.10`. Without the normalisation a bigram probability in `[0, 0.3]`
 would be drowned by a semantic number in `[0, 1]`, and a sentence would stop
 following itself.
 
@@ -164,8 +164,8 @@ A library that size changes the cost of a turn, so the core works in one pass:
 - the first build grounds every word, about five seconds, once per start,
 - a later turn grounds only the words that just arrived,
 - a word the book used once waits for more context before it can fill a slot,
-- the transformer is asked about the twelve best candidates for a slot, not
-  about every word,
+- the brain scores every candidate for a slot from one cached forward pass,
+  so the graph is read once per word of the reply,
 - only the words the user taught are written to `state.dat`; the seed words
   come back at boot.
 
@@ -195,41 +195,40 @@ loaded on the next start.
 
 ---
 
-## The transformer core
+## The growing RNN brain
 
-[`src/transformer_core.{h,cpp}`](src/transformer_core.h) is the arithmetic core
-that scores what comes next.
+[`src/hyperbrain.{h,cpp}`](src/hyperbrain.h) scores what comes next. There is
+no transformer in the reply path.
 
-- **Heads and depth.** 145 hidden layers. Every layer has an attention branch
-  and a feedforward branch, computed **in parallel on the same input**.
-- **245 SwiGLU dense layers.** The first 100 hidden layers carry two SwiGLU
-  feedforward layers and the other 45 carry one: `100 × 2 + 45 × 1 = 245`.
-- **128 ReLU dense layers.** Each of the first 128 hidden layers carries one
-  ReLU layer, so the model runs `245 + 128 = 373` dense layers.
-- **About 128k weights per dense layer.** A SwiGLU layer is `3 × 32 × 1360`
-  (130,560 weights). A ReLU layer is `2 × 32 × 2048` (131,072 weights). The
-  dense stack holds about 48.8 million weights.
-- **RoPE tokenizer.** The tokenizer turns words into tokens and gives every
-  position a rotation. Attention reads order from those rotations, not from a
-  position table.
-- **SwiGLU.** A SwiGLU layer is `down(swish(up(x)) * gate(x))`. A ReLU layer
-  is `down(relu(up(x)))`.
-- **Semantic geometry.** A token embedding is the word's 2048-dimensional
-  semantic vector. A fixed projection carries it into the 32-wide working
-  state, so the 145 layers stay affordable. The attention adds the
-  semantic-plane term of the context to its own score.
-- **Context window.** `CONTEXT_WINDOW = 1024` words of history.
-- **Semantic shape.** A vector is described by eight band energies, a radius,
-  an angle and a roughness. The next-word score uses the shape match as one
-  of its three terms: meaning, shape, and fit with the context.
+- **Every neuron is a compute node.** It holds a 16-wide recurrent state, a
+  `16 × 16` recurrent matrix, input and output weights and a bias. The
+  2048-wide meaning of a word reaches the cell through one fixed projection
+  that keeps the angles between words.
+- **Every node owns a domain.** A domain is the group of tokens the node
+  answers for, and every token has a learned 16-wide output vector. The score
+  of a word is the angle between its vector and the node state.
+- **Six nodes to start.** `thing`, `action`, `quality`, `manner`, `link` and
+  `other`. They are wired to each other, so the graph is the base for general
+  reasoning.
+- **One new node every 25 seconds.** The tick adds a node when the real clock
+  says 25 seconds have passed. The node takes the far half of the domain that
+  predicts its own words worst, split along the semantic plane. It is wired to
+  its parent and to the three nearest nodes, and it trains on the recent text
+  before it is used. The graph stops at 256 nodes.
+- **Deep training at boot.** Both corpora are downloaded once into `corpus/`
+  (the book and the modern text) and read as long sentences. The graph runs
+  each sentence word by word, carries its state forward and trains every
+  position against the word that follows. Four epochs, up to 120 seconds.
+- **Geometry, not attention.** The language core scores a candidate by how
+  near it sits to the aim on the plane and in the projected space. The brain
+  adds its prediction through the same 16-wide projection.
+- **The substrate opens the graph.** Attention, integrated information and
+  certainty set the gain of every node before a reply. The same field sets
+  the weight the brain has in the word choice.
 
-The deep stack is a fixed geometric map. Its output head learns online from
-the transitions I.R.I.S. observes, on each reply and on each rehearsal.
-The language core calls the transformer for every word it considers, and the
-score enters the choice with a weight of `0.18`.
-
-The learned output head is saved in `state.dat` with the rest of the state and
-loaded at boot, so its online learning is not lost on a restart.
+`tools/fetch_modern_corpus.py` downloads the modern text. The download only
+runs when `corpus/` is empty; a boot without a network reads the built-in
+corpora instead.
 
 ---
 
@@ -275,10 +274,10 @@ it belongs. The API shows the rescaled field.
 | number of attempts | phi, prediction error, curiosity |
 | sampling temperature | arousal, curiosity, certainty, phi, observer temperature |
 | how many input words it chases | attention, workspace |
-| word choice | goal (input words), phi (transformer weight), workspace (anchors) |
-| transformer attention | phi gain on meaning and on shape |
-| transformer score | phi and valence weights on meaning, shape and fit |
-| output-head learning rate | trust, surprise, phi |
+| word choice | goal (input words), phi (geometry and brain weight), workspace (anchors) |
+| brain gain | attention, phi, certainty |
+| brain weight in a slot | phi |
+| brain learning on a reply | trust and surprise |
 | memory grounding | memory |
 
 After the reply, `commit` writes the effect back:
@@ -425,7 +424,8 @@ src/
   consciousness_*.{h,cpp} integrated information and coherence
   metacognition_module.*  self-model
   introspection.*         self-observer, memory loop, active training
-  transformer_core.*      145-layer transformer, RoPE, SwiGLU, semantic shape
+  hyperbrain.*            the growing RNN brain: nodes, domains, deep training
+  corpus_boot.*           downloads both corpora and reads them as sentences
   boot_animation.*        the ASCII I.R.I.S aperture at startup
   memory_system.*         episodic memory
   goal_planning.*         goals from valence

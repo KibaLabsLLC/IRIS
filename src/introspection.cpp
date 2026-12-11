@@ -1,5 +1,5 @@
 #include "introspection.h"
-#include "transformer_core.h"
+#include "hyperbrain.h"
 
 #include <algorithm>
 #include <cmath>
@@ -531,13 +531,17 @@ std::string SelfTrainer::step() {
     Language& lang = Language::get();
     lang.rehearse(pick.episode->prompt, pick.episode->reply, weight);
 
-    // The transformer also learns from the rehearsed exchange.
+    // The brain also takes the rehearsed exchange, at a weight below a live
+    // turn, so a rehearsal never outweighs what the user said.
     try {
-        std::vector<std::string> ctx = Language::tokenize(pick.episode->prompt);
+        const std::vector<std::string> prompt_words =
+            Language::tokenize(pick.episode->prompt);
+        std::deque<std::string> ctx(prompt_words.begin(), prompt_words.end());
         ctx.push_back(TURN);
-        std::vector<std::string> reply_words = Language::tokenize(pick.episode->reply);
+        const std::vector<std::string> reply_words =
+            Language::tokenize(pick.episode->reply);
         if (!reply_words.empty())
-            TransformerCore::get().learn(ctx, reply_words.front());
+            HyperBrain::get().reinforce(ctx, reply_words.front(), 0.4);
     } catch(...) {}
 
     recent_.push_back(pick.key);

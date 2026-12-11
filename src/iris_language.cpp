@@ -10,6 +10,7 @@
 
 #include "seed_book.h"
 #include "seed_modern.h"
+#include "hyperbrain.h"
 
 #include <algorithm>
 #include <cctype>
@@ -1165,14 +1166,17 @@ void Language::setSelfState(const SelfState& state) {
     self_ = state;
 }
 
-void Language::setNextScorer(NextScorer g) {
+void Language::setTokenScorer(TokenScorer g) {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
-    next_scorer_ = std::move(g);
+    token_scorer_ = std::move(g);
 }
 
 void Language::setCognitiveField(const CognitiveField& field) {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     field_ = field;
+    // The same field opens or closes the growing brain: attention, integrated
+    // information and certainty set the gain of every node.
+    HyperBrain::get().setField(field);
 }
 
 void Language::rehearse(const std::string& prompt, const std::string& reply,
@@ -1254,6 +1258,49 @@ Plane Language::planeOf(const std::string& word) const {
     if (it != words_.end()) return it->second.plane;
     const SemVec v = semanticFromSpelling(word);
     return Plane{dot(v, plane_e1_), dot(v, plane_e2_)};
+}
+
+// The brain reads the lexicon directly. The map holds its nodes for the life
+// of the process, so a pointer into it stays good.
+const SemVec* Language::semanticPtr(const std::string& word) const {
+    auto it = words_.find(word);
+    return it == words_.end() ? nullptr : &it->second.sem;
+}
+
+const Plane* Language::planePtr(const std::string& word) const {
+    auto it = words_.find(word);
+    return it == words_.end() ? nullptr : &it->second.plane;
+}
+
+double Language::frequencyOf(const std::string& word) const {
+    auto it = unigram_.find(word);
+    return it == unigram_.end() ? 0.0 : it->second;
+}
+
+std::string Language::wordClass(const std::string& word) const {
+    auto it = words_.find(word);
+    if (it == words_.end()) return "other";
+    switch (posOf(it->first)) {
+        case POS::NOUN:  return "thing";
+        case POS::VERB:
+        case POS::AUX:   return "action";
+        case POS::ADJ:   return "quality";
+        case POS::ADV:   return "manner";
+        case POS::DET:
+        case POS::PRON:
+        case POS::PREP:
+        case POS::CONJ:
+        case POS::WH:    return "link";
+        default:         return "other";
+    }
+}
+
+std::vector<std::string> Language::allWords() const {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    std::vector<std::string> out;
+    out.reserve(words_.size());
+    for (const auto& kv : words_) out.push_back(kv.first);
+    return out;
 }
 
 SemVec Language::semanticPoint(const Plane& place) const {
@@ -1430,6 +1477,8 @@ void Language::observe(const std::string& text, bool from_user) {
     if (!seeding_) {
         for (const std::string& t : toks) fresh_words_.push_back(t);
         if (fresh_words_.size() > 6000) fresh_words_.clear();
+        // Live text is also what a node that grows later will train on.
+        HyperBrain::get().observe(toks);
     }
     vectors_dirty_ = true;
 }
@@ -1852,11 +1901,11 @@ std::vector<Candidate> Language::rank(const std::deque<std::string>& context,
         if (c.context <= 0.0) c.score -= 0.25;
         else if (!opening && c.context < 0.06 && c.semantic < 0.80) c.score -= 0.10;
 
-        // The transformer adds its prediction, which is scored on semantic
-        // meaning and on semantic shape.
-                    if (next_scorer_)
-                c.score += (0.06 + 0.10 * clampd(field_.phi, 0.0, 1.0)) *
-                           next_scorer_(context, c.word);
+        // The growing brain adds what the graph expects to come next. Its
+        // strength rises with integration, so a clear state lets it steer.
+        if (token_scorer_)
+            c.score += (0.16 + 0.22 * clampd(field_.phi, 0.0, 1.0)) *
+                       token_scorer_(context, c.word);
     }
 
     std::vector<Candidate> ranked;
@@ -2677,7 +2726,7 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
             double context = 0.0;
             double assoc = 0.0;
             double prior = 0.0;
-            double trans = 0.0;
+            double neural = 0.0;
             double cover = 0.0;
             bool preferred = false;
         };
@@ -2767,8 +2816,6 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
 
             o.assoc = std::min(1.0, associated(w) / 3.0);
             o.prior = std::min(1.0, std::log1p((double)it->second.count) / 6.0);
-            // The transformer is asked about the best handful of candidates
-            // below, not about every word in the library.
             // A word that answers a part of the input still waiting for an
             // answer is preferred over one that does not.
             o.cover = openCoverage(w);
@@ -2787,39 +2834,32 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
         // The conditional term is normalised against the best candidate for
         // this slot. Without that, a semantic number in [0, 1] drowns a
         // bigram probability in [0, 0.3] and the sentence stops following
-        // itself. The conditional now carries the most weight, as an n-gram
-        // model does, and meaning, the transformer and the input still steer.
+        // itself. The conditional still weighs, as an n-gram model does, and
+        // meaning, the brain and the input steer the rest.
         double max_context = 0.0, max_cover = 0.0;
         for (const Opt& o : opts) {
             max_context = std::max(max_context, o.context);
             max_cover = std::max(max_cover, o.cover);
         }
-        // Integration decides how far the transformer may steer the choice,
-        // and goal pressure decides how strongly the words of the input are
-        // preferred.
-        const double trans_w = 0.06 + 0.16 * clampd(field_.phi, 0.0, 1.0);
+        // Integration decides how far the brain may steer the choice, and
+        // goal pressure decides how strongly the words of the input are
+        // preferred. Meaning on the plane carries the most weight: the reply
+        // is chosen by geometric proximity, not by a transformer.
+        const double neural_w = 0.10 + 0.26 * clampd(field_.phi, 0.0, 1.0);
         const double pref_w = 0.08 + 0.08 * clampd(field_.goal, 0.0, 1.0);
         auto baseScore = [&](const Opt& o) {
             const double cn = max_context > 0.0 ? o.context / max_context : 0.0;
             const double cv = max_cover > 0.0 ? o.cover / max_cover : 0.0;
-            return 0.34 * cn + 0.20 * o.semantic +
-                   pref_w * (o.preferred ? 1.0 : 0.0) + 0.08 * o.assoc +
-                   0.06 * o.prior + 0.10 * cv;
+            return 0.26 * cn + 0.30 * o.semantic +
+                   pref_w * (o.preferred ? 1.0 : 0.0) + 0.06 * o.assoc +
+                   0.05 * o.prior + 0.10 * cv;
         };
 
-        // The cheap score picks the handful the transformer is asked about.
-        // A whole library makes a forward pass per candidate too slow to
-        // answer in reasonable time.
-        for (Opt& o : opts) o.score = baseScore(o);
-        std::sort(opts.begin(), opts.end(),
-                  [](const Opt& a, const Opt& b) { return a.score > b.score; });
-        const std::size_t forwarded = std::min<std::size_t>(12, opts.size());
-        opts.resize(forwarded);
-        if (next_scorer_) {
-            for (Opt& o : opts) o.trans = next_scorer_(window, o.word);
-        }
+        // Every candidate is scored. The brain answers from its cached graph
+        // state, so a whole library of words stays inside a reply's budget.
         for (Opt& o : opts) {
-            o.score = baseScore(o) + trans_w * o.trans;
+            o.neural = token_scorer_ ? token_scorer_(window, o.word) : 0.5;
+            o.score = baseScore(o) + neural_w * o.neural;
             if (posOf(o.word) != want) o.score -= 0.06;
         }
 
@@ -2970,7 +3010,7 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
         }
 
         if (!linking) {
-            // The subject goes in first, so the transformer reads the words
+            // The subject goes in first, so the brain reads the words
             // that are already on the page before it scores the verb.
             addSubject(s, subj);
             std::string after = s.empty() ? TURN : s.back();
@@ -3075,6 +3115,19 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
         sentences.push_back(first);
     }
 
+    // Remember the content nouns of this reply that the prompt did not ask
+    // about. The next reply will not use them as filler.
+    for (const auto& s : sentences) {
+        for (const std::string& w : s) {
+            if (isFunctionWord(w) || isDeterminer(w)) continue;
+            if (std::find(focus_.begin(), focus_.end(), w) != focus_.end()) continue;
+            if (std::find(recent_subjects_.begin(), recent_subjects_.end(), w) !=
+                recent_subjects_.end()) continue;
+            recent_subjects_.push_back(w);
+        }
+    }
+    while (recent_subjects_.size() > 24) recent_subjects_.pop_front();
+
     // A noun that already stands in a sentence is answered, even when the
     // word that carried it was not the one the coverage tracker saw.
     for (const std::string& t : answer_targets) {
@@ -3110,18 +3163,33 @@ Language::Attempt Language::composeFluent(const std::deque<std::string>& open_co
             }
             return false;
         };
+        // A workspace noun carries a clause only when it belongs to this
+        // prompt: it has stood beside the prompt's words before, or it sits
+        // near the aim on the plane. An unrelated word from the workspace is
+        // filler, and filler is what makes a reply read as junk.
+        const Plane aim_place{dot(aim, plane_e1_), dot(aim, plane_e2_)};
         for (const std::string& a : field_.anchors) {
             if (a == subject || used.count(a) != 0 || !isNounWord(a)) continue;
             if (!seenWithArticle(a)) continue;
+            const bool relates = associated(a) > 0.0 ||
+                                 proximity(planeOf(a), aim_place) > 0.55;
+            if (!relates) continue;
             bool seen = false;
             for (const auto& e : extra_subjects) seen = seen || e.first == a;
             if (seen) continue;
             extra_subjects.emplace_back(a, true);
         }
 
+        auto saidRecently = [&](const std::string& w) {
+            return std::find(recent_subjects_.begin(), recent_subjects_.end(), w) !=
+                   recent_subjects_.end();
+        };
         int target_used = 0, workspace_used = 0;
         for (const auto& e : extra_subjects) {
-            if (e.second ? workspace_used >= 2 : target_used >= 3) continue;
+            // A workspace noun that already carried the previous reply is
+            // left out, so the answer moves instead of standing still.
+            if (e.second && saidRecently(e.first)) continue;
+            if (e.second ? workspace_used >= 1 : target_used >= 3) continue;
             if (total_now + 3 > 40) break;
             std::vector<std::string> clause = buildClause(e.first, true);
             if (clause.size() < 3) continue;

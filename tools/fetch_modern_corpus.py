@@ -18,6 +18,15 @@ API = "https://en.wikipedia.org/w/api.php"
 # Days inside the last 30 days that mostviewed accepts. Three days give a wide
 # mix of news, sport, film, science and the year's deaths.
 DAYS = ["2026-12-01", "2026-11-18", "2026-10-27"]
+
+
+def days_for(argv):
+    """--days N keeps the N most recent days. Boot asks for one, so the
+    download stays inside its time budget."""
+    if "--days" in argv:
+        n = int(argv[argv.index("--days") + 1])
+        return DAYS[:max(1, min(n, len(DAYS)))]
+    return DAYS
 UA = {"User-Agent": "IRIS-lexicon/1.0 (Kiba Labs; seed corpus builder)"}
 
 
@@ -40,7 +49,7 @@ def main() -> None:
     # A title seen on several days and high in the list is the most useful
     # sample of current English, so the text starts with those articles.
     score = {}
-    for day in DAYS:
+    for day in days_for(sys.argv[1:]):
         try:
             d = get({"action": "query", "format": "json", "list": "mostviewed",
                      "pvimlimit": "500", "pvimmetric": "pageviews",

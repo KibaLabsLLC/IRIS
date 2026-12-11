@@ -1,7 +1,7 @@
 #include "agi_api.h"
 #include "module_integration.h"
 #include "introspection.h"
-#include "transformer_core.h"
+#include "hyperbrain.h"
 #include "cognition_bridge.h"
 #include <sstream>
 #include <iomanip>
@@ -117,7 +117,7 @@ HttpResponse AGI_API::handle_chat(const HttpRequest& req) {
         std::string raw_response = generateResponse(message);
         std::string sanitized = sanitize_output(raw_response);
         
-        const iris::TransformerStats ts = iris::TransformerCore::get().stats();
+        const iris::BrainStats bs = iris::HyperBrain::get().stats();
         const iris::CognitiveField fld = iris::cognition::snapshot();
         const iris::ReplyEffect eff = iris::language().lastEffect();
         std::ostringstream oss;
@@ -140,20 +140,16 @@ HttpResponse AGI_API::handle_chat(const HttpRequest& req) {
             << ",\"temperature\":" << eff.temperature
             << ",\"attempts\":" << eff.attempts
             << ",\"words\":" << eff.words.size() << "}"
-            << ",\"transformer\":{\"hidden_layers\":"
-            << iris::TransformerCore::HIDDEN_LAYERS
-            << ",\"dense_layers\":" << iris::TransformerCore::DENSE_ACTIVATION_LAYERS
-            << ",\"swiglu_layers\":" << iris::TransformerCore::SWIGLU_LAYERS
-            << ",\"relu_layers\":" << iris::TransformerCore::RELU_LAYERS
+            << ",\"brain\":{\"nodes\":" << bs.nodes
+            << ",\"synapses\":" << bs.synapses
+            << ",\"domains\":" << bs.domains
+            << ",\"tokens\":" << bs.tokens
+            << ",\"epochs\":" << bs.epochs
+            << ",\"positions\":" << bs.positions
+            << ",\"loss\":" << bs.loss
+            << ",\"seconds\":" << bs.seconds
             << ",\"embed_dim\":" << iris::SEM_DIM
-            << ",\"model_dim\":" << iris::TRANSFORMER_DIM
-            << ",\"context_window\":" << iris::CONTEXT_WINDOW
-            << ",\"forwards\":" << ts.forwards
-            << ",\"attention_branches\":" << ts.attentionBranches
-            << ",\"feedforward_branches\":" << ts.feedforwardBranches
-            << ",\"dense_activations\":" << ts.denseActivations
-            << ",\"relu_activations\":" << ts.reluActivations
-            << ",\"learn_steps\":" << ts.learnSteps << "}}";
+            << ",\"context_window\":" << iris::CONTEXT_WINDOW << "}}";
         resp.body = oss.str();
     } catch (const std::exception& e) {
         resp.body = "{\"status\":\"error\",\"message\":\"" + json_escape(e.what()) + "\"}";

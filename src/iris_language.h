@@ -130,10 +130,10 @@ struct ReplyEffect {
 using MemoryGrounder = std::function<bool(const std::vector<std::string>&,
                                           SemVec&, std::vector<std::string>&)>;
 
-// A next-word scorer from the transformer: given the context, return how well
-// a candidate fits what the transformer predicts, in [0, 1].
-using NextScorer = std::function<double(const std::deque<std::string>&,
-                                        const std::string&)>;
+// A next-word scorer from the RNN brain: given the context, return how well
+// a candidate fits what the growing graph predicts, in [0, 1].
+using TokenScorer = std::function<double(const std::deque<std::string>&,
+                                         const std::string&)>;
 
 // The observer's read of the system, fed back into the next reply.
 struct SelfState {
@@ -190,7 +190,7 @@ public:
     // optional; unset hooks leave the engine unchanged.
     void setMemoryGrounder(MemoryGrounder g);
     void setSelfState(const SelfState& state);
-    void setNextScorer(NextScorer g);
+    void setTokenScorer(TokenScorer g);
 
     // The substrate is read into the language before a reply, and the reply
     // reports its effect back to the host after one.
@@ -205,6 +205,14 @@ public:
     // The semantic vector of a word, and its place on the plane.
     SemVec semanticOf(const std::string& word) const;
     Plane  planeOf(const std::string& word) const;
+
+    // Fast reads for the brain: a pointer into the lexicon, and the class of
+    // a word as a plain group name.
+    const SemVec* semanticPtr(const std::string& word) const;
+    const Plane*  planePtr(const std::string& word) const;
+    double        frequencyOf(const std::string& word) const;
+    std::string   wordClass(const std::string& word) const;
+    std::vector<std::string> allWords() const;
 
     // The vector for a place on the plane.
     SemVec semanticPoint(const Plane& place) const;
@@ -335,7 +343,7 @@ private:
     Grounder      grounder_;
     MemoryGrounder memory_;
     SelfState     self_;
-    NextScorer    next_scorer_;
+    TokenScorer   token_scorer_;
     CognitiveField field_;
     ReplyEffect    effect_;
     std::mt19937_64 rng_;
@@ -355,6 +363,9 @@ private:
     bool          full_vectors_ = false;
     bool          seeding_ = false;
     std::vector<std::string> fresh_words_;
+    // Nouns the last few replies used as filler, so a new reply does not
+    // repeat them turn after turn.
+    std::deque<std::string> recent_subjects_;
 };
 
 // Convenience: the one language system.

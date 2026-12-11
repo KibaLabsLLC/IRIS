@@ -46,7 +46,8 @@ MODULE_SRCS := $(SRC)iris_language.cpp \
                $(SRC)goal_planning.cpp \
                $(SRC)grammar_engine.cpp \
                $(SRC)introspection.cpp \
-               $(SRC)transformer_core.cpp \
+               $(SRC)hyperbrain.cpp \
+               $(SRC)corpus_boot.cpp \
                $(SRC)cognition_bridge.cpp \
                $(SRC)seed_book.cpp \
                $(SRC)seed_modern.cpp \
@@ -69,7 +70,8 @@ HEADERS := $(SRC)uac.h \
            $(SRC)goal_planning.h \
            $(SRC)grammar_engine.h \
            $(SRC)introspection.h \
-           $(SRC)transformer_core.h \
+           $(SRC)hyperbrain.h \
+           $(SRC)corpus_boot.h \
            $(SRC)cognition_bridge.h \
            $(SRC)seed_book.h \
            $(SRC)seed_modern.h \

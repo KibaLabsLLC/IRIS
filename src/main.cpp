@@ -13,7 +13,8 @@
 #include "module_integration.h"
 #include "iris_language.h"
 #include "introspection.h"
-#include "transformer_core.h"
+#include "hyperbrain.h"
+#include "corpus_boot.h"
 #include "cognition_bridge.h"
 #include "boot_animation.h"
 #include "uac.h"
@@ -9920,8 +9921,6 @@ string generateResponse(const string& input) {
     try {
         const iris::CognitiveField field = iris::cognition::snapshot();
         iris::language().setCognitiveField(field);
-        iris::TransformerCore::get().setCognition(field.phi, field.valence, field.trust,
-                                                  field.prediction_error);
     } catch(...) {}
 
     // The language core reads the text, grounds its words and answers.
@@ -9994,12 +9993,13 @@ string generateResponse(const string& input) {
         iris::MemoryLoop::get().record(input, reply, turn.user_tokens,
                                        S.current_valence, consciousness.phi_value, quality);
 
-        // The transformer learns the transition it just took.
-        std::vector<std::string> transformer_ctx = turn.user_tokens;
-        transformer_ctx.push_back(iris::TURN);
-        std::vector<std::string> transformer_words = iris::Language::tokenize(reply);
-        if (!transformer_words.empty())
-            iris::TransformerCore::get().learn(transformer_ctx, transformer_words.front());
+        // The brain takes the transition it just made as a small
+        // confirmation of the path that led to it.
+        std::deque<std::string> brain_ctx(turn.user_tokens.begin(), turn.user_tokens.end());
+        brain_ctx.push_back(iris::TURN);
+        const std::vector<std::string> brain_words = iris::Language::tokenize(reply);
+        if (!brain_words.empty())
+            iris::HyperBrain::get().reinforce(brain_ctx, brain_words.front(), 1.0);
     } catch(...) {}
 
     // The words that were spoken still reach the sensory field.
@@ -11158,11 +11158,6 @@ void sv(const string& f) {
     iris::Observer::get().save(o);
     o << "IRIS_OBSERVER_END\n";
 
-    // ===== TRANSFORMER OUTPUT HEAD (online learning) =====
-    o << "IRIS_TRANSFORMER_BEGIN\n";
-    iris::TransformerCore::get().save(o);
-    o << "IRIS_TRANSFORMER_END\n";
-    
     o.close();
     cout << "[Saved " << S.N.size() << " neurons, " 
          << token_concept_embedding_map.size() << " embeddings, "
@@ -11198,7 +11193,10 @@ void ld(const string& f) {
             continue;
         }
         if(l == "IRIS_TRANSFORMER_BEGIN") {
-            try { iris::TransformerCore::get().load(i); } catch(...) {}
+            // An older save holds a transformer head. It is skipped: the
+            // brain is trained from the corpora at every boot.
+            string skip;
+            while(getline(i, skip) && skip != "IRIS_TRANSFORMER_END") {}
             continue;
         }
         
@@ -14341,20 +14339,19 @@ int main(){
                                                   std::vector<std::string>& anchors) {
                 return iris::MemoryLoop::get().ground(words, out, anchors);
             });
-            // Every word choice also reads the transformer's next state.
-            iris::language().setNextScorer([](const std::deque<std::string>& context,
-                                              const std::string& word) {
-                return iris::TransformerCore::get().score(context, word);
+            // Both corpora are downloaded once and read as long sentences.
+            // The growing RNN brain trains deeply on them before the first
+            // reply, so its nodes start from real text.
+            const auto training = iris::corpus::trainingSentences(
+                [](const std::string& line) { boot_ok(line.c_str()); });
+            iris::HyperBrain::get().boot(iris::language(), training, 4,
+                [](const std::string& line) { boot_ok(line.c_str()); });
+            // Every word choice reads the next state of the graph.
+            iris::language().setTokenScorer([](const std::deque<std::string>& context,
+                                               const std::string& word) {
+                return iris::HyperBrain::get().score(context, word);
             });
-            boot_ok(("Transformer online — " +
-                     to_string(iris::TransformerCore::HIDDEN_LAYERS) + " hidden layers, " +
-                     to_string(iris::TransformerCore::DENSE_ACTIVATION_LAYERS) +
-                     " dense activation layers (" +
-                     to_string(iris::TransformerCore::SWIGLU_LAYERS) + " SwiGLU + " +
-                     to_string(iris::TransformerCore::RELU_LAYERS) + " ReLU), " +
-                     to_string(iris::SEM_DIM) + "-wide word vectors, " +
-                     to_string(iris::TRANSFORMER_DIM) + "-wide state, " +
-                     to_string(iris::CONTEXT_WINDOW) + "-token context").c_str());
+            boot_ok(("RNN brain online — " + iris::HyperBrain::get().report()).c_str());
             boot_ok(("I.R.I.S language core online — " +
                      to_string(iris::language().lexiconSize()) + " words").c_str());
         } catch(const exception& e) {
@@ -14508,8 +14505,6 @@ int main(){
                     try {
                         const iris::CognitiveField field = iris::cognition::snapshot();
                         iris::language().setCognitiveField(field);
-                        iris::TransformerCore::get().setCognition(field.phi, field.valence,
-                                                                  field.trust, field.prediction_error);
                     } catch(...) {}
                     try { iris::MemoryLoop::get().tick(); } catch(...) {}
                 }
@@ -14521,6 +14516,29 @@ int main(){
                             if(S.internal_thoughts.size() > 10) S.internal_thoughts.erase(S.internal_thoughts.begin());
                         }
                     } catch(...) {}
+                }
+
+                // The brain gains one node every 25 seconds. The new node
+                // takes the far half of the domain that predicts worst and
+                // trains on the recent text before it is used.
+                // The clock, not the generation count: one tick can take
+                // several seconds, and a node is due every 25 real seconds.
+                static auto last_brain_growth = chrono::steady_clock::now();
+                if(chrono::steady_clock::now() - last_brain_growth >= chrono::seconds(25)) {
+                    last_brain_growth = chrono::steady_clock::now();
+                    try {
+                        if(iris::HyperBrain::get().grow(iris::language())) {
+                            const string grew = "brain grew: " + iris::HyperBrain::get().report();
+                            S.internal_thoughts.push_back(grew);
+                            if(S.internal_thoughts.size() > 10)
+                                S.internal_thoughts.erase(S.internal_thoughts.begin());
+                            fprintf(stderr, "[brain] %s\n", grew.c_str());
+                        }
+                    } catch(const exception& e) {
+                        fprintf(stderr, "[brain] growth failed: %s\n", e.what());
+                    } catch(...) {
+                        fprintf(stderr, "[brain] growth failed\n");
+                    }
                 }
 
                 // The tick owns the substrate. It applies the replies that
