@@ -7,6 +7,24 @@ growing RNN brain (`hyperbrain`), the self web (`self_web`), the cognitive field
 substrate modules (`consciousness_*`, `metacognition_module`, `memory_system`,
 `goal_planning`, `enhanced_reasoning`).
 
+## Status: built
+
+All eight steps of the plan are in the tree now. `src/palm.{h,cpp}` is the
+decoder (3 layers, d_model 96, 4 heads, d_ff 384, context 64, 4,096-word
+vocabulary, 835,968 parameters, AdamW, checkpoint `model/palm.bin`).
+`src/semantic_web.{h,cpp}` is the typed web: 28,065 nodes, 29,899 edges and
+7,419 triples, with personalised PageRank, a rule engine (`prove`, `derive`,
+`contradicts`), grounded vectors and SUBJ/REL/OBJ vector binding.
+`src/palm_bridge.{h,cpp}` is the cycle: spread and derived facts bias the
+decoder logits, K = 3 to 6 attempts are drawn, the grammar gate and the rule
+engine verify them, and the best one is kept. The substrate enters through
+workspace anchors, the open goal, `phi`, qualia, curiosity and the number of
+attempts. The model trains 90 s at first boot and then in a background thread
+(40 s every 45 s) to `model/palm.bin`. Measured: loss 5.16 (ppl 174) after
+18,743 steps and 405k tokens. What remains from the plan as future work: the
+relation-token injection into the context window and the depth-3 tree search
+over derived claims (the scratchpad and derive step are in place).
+
 ---
 
 ## 1. What PaLM is

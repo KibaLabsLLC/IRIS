@@ -17,6 +17,7 @@
 #include "self_web.h"
 #include "corpus_boot.h"
 #include "cognition_bridge.h"
+#include "palm_bridge.h"
 #include "boot_animation.h"
 #include "uac.h"
 #include "state.h"
@@ -14361,6 +14362,17 @@ int main(){
                 [](const std::string& line) { boot_ok(line.c_str()); });
             iris::HyperBrain::get().boot(iris::language(), training, 6,
                 [](const std::string& line) { boot_ok(line.c_str()); });
+            // The PaLM-style decoder and the typed semantic web. Trained in a
+            // time budget, then in a background thread; a failure never stops
+            // boot, and the legacy composer answers if it is not ready.
+            try {
+                iris::palmbridge::boot(training,
+                    [](const std::string& line) { boot_ok(line.c_str()); });
+            } catch(const exception& e) {
+                boot_warn(("PaLM bridge error: " + string(e.what())).c_str());
+            } catch(...) {
+                boot_warn("PaLM bridge error");
+            }
             // Every word choice reads the next state of the graph.
             iris::language().setTokenScorer([](const std::deque<std::string>& context,
                                                const std::string& word) {
@@ -14631,15 +14643,18 @@ int main(){
         }
 
         endwin();
+        try { iris::palmbridge::save(); iris::palmbridge::stop(); } catch(...) {}
         fprintf(stdout, "\033[1;37m[I.R.I.S]\033[0m Shutdown complete.\n");
 
     } catch(const exception& e) {
         endwin();
         fprintf(stderr, "[I.R.I.S] Fatal: %s\n", e.what());
+        try { iris::palmbridge::save(); iris::palmbridge::stop(); } catch(...) {}
         try { sv("state_fatal_error.dat"); } catch(...) {}
         return 1;
     } catch(...) {
         fprintf(stderr, "[I.R.I.S] Unknown fatal error\n");
+        try { iris::palmbridge::save(); iris::palmbridge::stop(); } catch(...) {}
         try { sv("state_unknown_error.dat"); } catch(...) {}
         return 1;
     }

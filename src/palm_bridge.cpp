@@ -1,0 +1,687 @@
+// palm_bridge.cpp — the cognitive cycle that answers with the PaLM-style decoder
+//
+// I.R.I.S. (Intelligent Reasoning Integration System) by Kiba Labs, LLC
+//
+// One turn runs five steps, all in this file:
+//   parse     the prompt words become seeds in the semantic web
+//   retrieve  spreading activation and relation tokens give context words;
+//             the rule engine derives facts the prompt implies
+//   propose   next-token logits from the decoder, biased by the web (grounding),
+//             the prompt (answer bonus) and the cognitive substrate (workspace
+//             anchors, phi, qualia, curiosity, goals)
+//   select    K attempts are drawn; the rule engine rejects contradictions and
+//             scores what each attempt grounds and answers
+//   commit    the best attempt is returned as one English sentence
+#include "palm_bridge.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cctype>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <deque>
+#include <mutex>
+#include <random>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+#include "palm.h"
+#include "semantic_web.h"
+
+namespace iris {
+namespace palmbridge {
+namespace {
+
+using palm::Model;
+using semweb::Web;
+
+using Clock = std::chrono::steady_clock;
+
+std::recursive_mutex g_boot_mu;
+std::mutex g_stats_mu;
+std::atomic<bool> g_booted{false};
+std::atomic<bool> g_stop{false};
+std::thread g_trainer;
+std::vector<std::vector<std::string>> g_sentences;  // held for the trainer
+std::function<void(const std::string&)> g_log;
+Stats g_last;
+double g_boot_seconds = 0.0;
+
+// Joins the trainer on shutdown, before the globals above are destroyed.
+struct JoinOnExit {
+    ~JoinOnExit() {
+        g_stop.store(true);
+        if (g_trainer.joinable()) {
+            if (g_trainer.get_id() == std::this_thread::get_id()) g_trainer.detach();
+            else g_trainer.join();
+        }
+    }
+};
+JoinOnExit g_join_guard;
+
+void logLine(const std::string& line) {
+    std::function<void(const std::string&)> fn;
+    {
+        std::lock_guard<std::recursive_mutex> lk(g_boot_mu);
+        fn = g_log;
+    }
+    if (!fn) return;
+    try { fn(line); } catch (...) {}
+}
+
+double clamp01(double v) { return v < 0.0 ? 0.0 : (v > 1.0 ? 1.0 : v); }
+double clampd(double v, double lo, double hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+std::string lowerAscii(std::string s) {
+    for (char& c : s) c = (char)std::tolower((unsigned char)c);
+    return s;
+}
+
+bool isPunctToken(const std::string& t) {
+    if (t.empty()) return false;
+    for (unsigned char c : t) {
+        if (std::isalnum(c)) return false;
+        if (c == '\'' || c == '\xE2' || c == '\x80' || c == '\x99' || c == '\x9C' || c == '\x9D') continue;
+        if (std::string(".,;:!?()[]{}-/\\\"`~*_+=").find((char)c) != std::string::npos) continue;
+        return false;
+    }
+    return true;
+}
+
+bool isWordLike(const std::string& t) {
+    if (t.size() < 2) return false;
+    int alpha = 0;
+    for (unsigned char c : t) {
+        if (std::isalpha(c)) ++alpha;
+        else if (c != '\'' && c != '-') return false;
+    }
+    return alpha >= 2;
+}
+
+const std::unordered_set<std::string>& stopWords() {
+    static const std::unordered_set<std::string> s = {
+        "the", "a", "an", "and", "or", "but", "of", "to", "in", "on", "at", "for",
+        "with", "by", "from", "as", "is", "are", "was", "were", "be", "been", "being",
+        "am", "do", "does", "did", "done", "have", "has", "had", "having", "will",
+        "would", "shall", "should", "can", "could", "may", "might", "must", "this",
+        "that", "these", "those", "it", "its", "he", "she", "they", "them", "his",
+        "her", "their", "we", "us", "our", "you", "your", "i", "my", "me", "not",
+        "no", "yes", "so", "if", "then", "than", "too", "very", "just", "also",
+        "about", "into", "over", "after", "before", "between", "out", "up", "down",
+        "off", "again", "what", "which", "who", "whom", "whose", "when", "where",
+        "why", "how", "there", "here", "all", "any", "each", "every", "some", "such",
+        "own", "same", "other", "more", "most", "only", "new", "one", "two", "let",
+        "don", "doesn", "isn", "wasn", "aren", "weren", "get", "got", "make", "made",
+        "like", "really", "thing", "things", "say", "says", "said", "tell", "ask",
+        "asks", "asked", "please", "thanks", "thank", "hello", "hi", "ok", "okay",
+        "explain", "describe", "define", "mean", "means", "meaning", "know", "think",
+        "want", "need", "give", "show", "name", "called", "word", "words", "it's",
+        "that's", "what's", "how's", "there's", "can't", "won't", "don't"
+    };
+    return s;
+}
+
+const std::unordered_set<std::string>& determiners() {
+    static const std::unordered_set<std::string> s = {
+        "the", "a", "an", "this", "that", "these", "those", "my", "your", "his",
+        "her", "its", "our", "their", "some", "any", "no", "every", "each", "another"
+    };
+    return s;
+}
+
+const std::unordered_set<std::string>& badStarts() {
+    static const std::unordered_set<std::string> s = {
+        "of", "to", "in", "on", "at", "for", "with", "by", "from", "and", "or", "but",
+        "so", "because", "as", "than", "then", "nor", "yet", "into", "about", "over",
+        "after", "before", "between", "through", "during", "under", "against",
+        "without", "within", "upon", "if", "though", "although", "while", "whether"
+    };
+    return s;
+}
+
+// Words that glue a sentence together; they may repeat without the repetition
+// penalty. Only content words pay for repeating.
+const std::unordered_set<std::string>& glueWords() {
+    static const std::unordered_set<std::string> s = {
+        "the", "a", "an", "of", "to", "in", "on", "at", "for", "and", "or", "but",
+        "is", "are", "was", "were", "be", "been", "that", "this", "it", "he", "she",
+        "they", "we", "you", "i", "his", "her", "their", "our", "my", "your", "as",
+        "with", "by", "from", "not", "so", "if", "than", "then", "there", "which",
+        "who", "when", "where", "how", "what", "can", "could", "will", "would", "may"
+    };
+    return s;
+}
+
+// Attach these to the word before them, with no space.
+bool attachesLeft(const std::string& t) {
+    return t == "." || t == "," || t == "!" || t == "?" || t == ";" || t == ":" ||
+           t == "'s" || t == "n't" || t == "'re" || t == "'ve" || t == "'ll" ||
+           t == "'d" || t == "'m" || t == "\xE2\x80\x99s" || t == "%";
+}
+
+std::string joinWords(const std::vector<std::string>& words) {
+    std::string out;
+    for (std::size_t i = 0; i < words.size(); ++i) {
+        const std::string& w = words[i];
+        if (i == 0) out = w;
+        else if (attachesLeft(w)) out += w;
+        else out += " " + w;
+    }
+    return out;
+}
+
+// One sampled attempt.
+struct Attempt {
+    std::vector<std::string> words;
+    double score = 0.0;
+    double lp = 0.0;        // mean log-probability of the drawn tokens (top-24)
+    double lpNorm = 0.0;
+    double coverage = 0.0;  // share of prompt content words the reply answers
+    double grounding = 0.0; // share of reply tokens the web grounds
+    double grammar = 0.0;   // 1 when the grammar gate passes
+    double derived = 0.0;   // share of derived facts whose words the reply uses
+    int violations = 0;     // rule-engine contradictions
+    bool valid = false;
+};
+
+// The gate: a reply has to be a sentence, not a bag of words.
+bool passesGate(const std::vector<std::string>& w) {
+    if (w.size() < 4) return false;
+    if (badStarts().count(w.front())) return false;
+    const auto& det = determiners();
+    for (std::size_t i = 1; i < w.size(); ++i) {
+        if (det.count(w[i]) && det.count(w[i - 1])) return false;
+    }
+    std::unordered_map<std::string, int> count;
+    for (const auto& t : w) {
+        if (glueWords().count(t)) continue;
+        if (++count[t] >= 3) return false;
+    }
+    return true;
+}
+
+// The base temperature comes from the substrate: curiosity and arousal open
+// the sampling, certainty and a strong quale close it.
+double baseTemperature(const CognitiveField& f, const Percept& p) {
+    double curiosity = clamp01(f.curiosity > 0.0 ? f.curiosity : 0.5);
+    double arousal = clamp01(std::max(f.arousal, p.arousal));
+    double certainty = f.valid ? clamp01(f.certainty) : 0.5;
+    double qualia = clamp01(f.qualia);
+    return clampd(0.50 + 0.25 * curiosity + 0.08 * arousal - 0.20 * (certainty - 0.5) -
+                      0.08 * qualia,
+                  0.40, 0.90);
+}
+
+// Draw one attempt from the decoder with the web and the substrate biasing
+// every step.
+Attempt drawAttempt(const std::vector<std::string>& tokens, int V, int unk, int eos,
+                    int userTag, int irisTag, const std::vector<int>& promptIds,
+                    const std::vector<double>& staticBias,
+                    const std::unordered_set<std::string>& promptSet,
+                    const std::unordered_set<std::string>& derivedSet,
+                    double temperature, std::mt19937_64& rng, int maxNew) {
+    Attempt at;
+    Model& model = Model::get();
+    const int ctx = model.config().ctx > 0 ? model.config().ctx : 96;
+
+    std::vector<int> ids = promptIds;
+    if ((int)ids.size() > ctx - 1) ids.erase(ids.begin(), ids.begin() + ((int)ids.size() - (ctx - 1)));
+
+    std::unordered_map<int, int> used;
+    std::unordered_set<std::string> seenTri;
+    double lpSum = 0.0;
+    int lpN = 0;
+
+    std::vector<std::pair<double, int>> cand;
+    cand.reserve((std::size_t)V);
+    std::vector<double> row((std::size_t)V, 0.0);
+
+    const auto& det = determiners();
+    const auto& glue = glueWords();
+
+    for (int step = 0; step < maxNew; ++step) {
+        std::vector<float> lg;
+        try { lg = model.logits(ids); } catch (...) { break; }
+        if ((int)lg.size() != V) break;
+
+        const std::string lastWord = at.words.empty() ? std::string() : at.words.back();
+        // Words that tended to follow the last word in the corpus keep the
+        // sentence fluent while the decoder is still learning.
+        static thread_local std::unordered_map<std::string, std::unordered_map<int, double>> flowCache;
+        const std::unordered_map<int, double>* flow = nullptr;
+        if (!lastWord.empty()) {
+            auto fit = flowCache.find(lastWord);
+            if (fit == flowCache.end()) {
+                std::unordered_map<int, double> m;
+                try {
+                    for (const auto& nb : Web::get().neighbours(lastWord, 24)) {
+                        const int nid = Model::get().idOf(nb.first);
+                        if (nid > 0) m[nid] = nb.second;
+                    }
+                } catch (...) {}
+                fit = flowCache.emplace(lastWord, std::move(m)).first;
+            }
+            flow = &fit->second;
+        }
+        static const std::unordered_set<int> tagIds = {Model::get().unkId(), Model::get().userTagId(),
+                                                       Model::get().irisTagId(), Model::get().eosId()};
+        cand.clear();
+        for (int id = 0; id < V; ++id) {
+            if (id == unk || id == userTag || id == irisTag) continue;
+            if (id == eos && step < 6) continue;
+            const std::string& t = tokens[(std::size_t)id];
+            if (t.empty()) continue;
+            if (step == 0 && badStarts().count(t)) continue;
+            if (!lastWord.empty() && det.count(t) && det.count(lastWord)) continue;
+            double s = (double)lg[(std::size_t)id] + staticBias[(std::size_t)id];
+            // The prompt words are in reach at the start of the reply.
+            if (!tagIds.count(id)) {
+                bool isPromptWord = false;
+                for (int pi : promptIds) if (pi == id) { isPromptWord = true; break; }
+                if (isPromptWord && used.find(id) == used.end())
+                    s += step == 0 ? 7.0 : (step == 1 ? 4.5 : (step == 2 ? 2.5 : 1.0));
+            }
+            if (flow) {
+                auto fl = flow->find(id);
+                if (fl != flow->end()) s += 2.0 * fl->second;
+            }
+            auto uit = used.find(id);
+            if (uit != used.end() && !glue.count(t)) {
+                // A content word is used once, and only once.
+                if (uit->second >= 1) continue;
+                s -= 5.0;
+            } else if (uit != used.end()) {
+                s -= 1.2 * (double)uit->second;
+            }
+            if (at.words.size() >= 2) {
+                std::string key = std::to_string(ids[ids.size() - 2]) + "," +
+                                  std::to_string(ids[ids.size() - 1]) + "," + std::to_string(id);
+                if (seenTri.count(key)) s -= 5.0;
+            }
+            cand.emplace_back(s, id);
+        }
+        if (cand.empty()) break;
+
+        const std::size_t topN = std::min<std::size_t>(24, cand.size());
+        std::partial_sort(cand.begin(), cand.begin() + (long)topN, cand.end(),
+                          [](const std::pair<double, int>& a, const std::pair<double, int>& b) {
+                              return a.first > b.first;
+                          });
+
+        const double T = std::max(0.05, temperature);
+        double mx = cand[0].first;
+        double Z = 0.0;
+        for (std::size_t i = 0; i < topN; ++i) {
+            double e = std::exp((cand[i].first - mx) / T);
+            row[i] = e;
+            Z += e;
+        }
+        if (!(Z > 0.0) || !std::isfinite(Z)) break;
+
+        std::uniform_real_distribution<double> u(0.0, 1.0);
+        double r = u(rng) * Z;
+        std::size_t pick = topN - 1;
+        double acc = 0.0;
+        for (std::size_t i = 0; i < topN; ++i) {
+            acc += row[i];
+            if (r <= acc) { pick = i; break; }
+        }
+        const double p = std::max(1e-12, row[pick] / Z);
+        lpSum += std::log(p);
+        ++lpN;
+
+        const int id = cand[pick].second;
+        if (id == eos) break;
+        const std::string t = tokens[(std::size_t)id];
+        used[id]++;
+        if (at.words.size() >= 2) {
+            std::string key = std::to_string(ids[ids.size() - 2]) + "," +
+                              std::to_string(ids[ids.size() - 1]) + "," + std::to_string(id);
+            seenTri.insert(key);
+        }
+        at.words.push_back(t);
+        ids.push_back(id);
+        if ((int)ids.size() > ctx) ids.erase(ids.begin(), ids.begin() + ((int)ids.size() - ctx));
+        if (t == "." || t == "!" || t == "?") break;
+    }
+
+    at.lp = lpN > 0 ? lpSum / (double)lpN : -6.0;
+    at.lpNorm = clamp01((at.lp + 4.0) / 4.0);
+
+    // Score the attempt: how well it reads, how much of the prompt it answers,
+    // how much of it the web grounds, whether it passes the gate, how many
+    // derived facts it touches, and the price of any contradiction.
+    at.valid = passesGate(at.words);
+    at.grammar = at.valid ? 1.0 : 0.0;
+
+    int promptHit = 0;
+    for (const auto& s : promptSet) {
+        for (const auto& w : at.words) {
+            if (w == s) { ++promptHit; break; }
+        }
+    }
+    at.coverage = promptSet.empty() ? 0.0 : clamp01((double)promptHit / (double)promptSet.size());
+
+    int content = 0, grounded = 0;
+    for (const auto& w : at.words) {
+        if (glue.count(w) || isPunctToken(w)) continue;
+        ++content;
+        if (promptSet.count(w) || derivedSet.count(w)) { ++grounded; continue; }
+        // A word the web has seen beside the prompt or derived terms counts.
+        for (const auto& s : promptSet) {
+            bool hit = false;
+            for (const auto& n : Web::get().neighbours(s, 6)) {
+                if (n.first == w) { hit = true; break; }
+            }
+            if (hit) { ++grounded; break; }
+        }
+    }
+    at.grounding = content > 0 ? (double)grounded / (double)content : 0.0;
+
+    if (!derivedSet.empty()) {
+        int hits = 0;
+        for (const auto& d : derivedSet) {
+            for (const auto& w : at.words) {
+                if (w == d) { ++hits; break; }
+            }
+        }
+        at.derived = clamp01((double)hits / (double)derivedSet.size());
+    }
+
+    try {
+        int v = 0;
+        Web::get().contradicts(at.words, &v);
+        at.violations = v;
+    } catch (...) { at.violations = 0; }
+
+    at.score = 0.30 * at.lpNorm + 0.25 * at.coverage + 0.20 * at.grounding +
+               0.15 * at.grammar + 0.10 * at.derived - 0.40 * (double)at.violations;
+    return at;
+}
+
+std::string trainerLoop() {
+    // Let the server start before the first background session.
+    for (int i = 0; i < 400 && !g_stop.load(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    while (!g_stop.load()) {
+        try {
+            if (Model::get().ready()) {
+                Model::get().trainMore(g_sentences, 40.0, g_log);
+                Model::get().save();
+                auto s = Model::get().stats();
+                logLine("palm bridge: background training — loss " +
+                        std::to_string(s.loss) + ", steps " + std::to_string(s.steps));
+            }
+        } catch (...) {}
+        for (int i = 0; i < 100 && !g_stop.load(); ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    return std::string();
+}
+
+}  // namespace
+
+void boot(const std::vector<std::vector<std::string>>& sentences,
+          const std::function<void(const std::string&)>& log) {
+    std::lock_guard<std::recursive_mutex> lk(g_boot_mu);
+    if (g_booted.load()) return;
+    g_log = log;
+    try {
+        const auto t0 = Clock::now();
+        g_sentences = sentences;
+
+        logLine("palm bridge: building the semantic web (" +
+                std::to_string(g_sentences.size()) + " sentences)");
+        try { Web::get().build(g_sentences, log); } catch (...) {}
+        const auto ws = Web::get().stats();
+        logLine("palm bridge: web — " + std::to_string(ws.nodes) + " nodes, " +
+                std::to_string(ws.edges) + " edges, " + std::to_string(ws.triples) +
+                " triples");
+
+        logLine("palm bridge: training the decoder (budget 90 s)");
+        try { Model::get().boot(g_sentences, 90.0, log); } catch (...) {}
+        const auto ms = Model::get().stats();
+        logLine("palm bridge: decoder — " + std::to_string(ms.params) + " params, loss " +
+                std::to_string(ms.loss) + ", steps " + std::to_string(ms.steps) +
+                ", " + std::to_string((int)ms.seconds) + " s");
+
+        {
+            std::lock_guard<std::mutex> sl(g_stats_mu);
+            g_last.ready = Model::get().ready();
+            g_last.web_built = ws.built;
+        }
+        g_boot_seconds = std::chrono::duration<double>(Clock::now() - t0).count();
+        g_stop.store(false);
+        g_booted.store(true);
+
+        if (!g_trainer.joinable() && Model::get().ready()) {
+            logLine("palm bridge: boot took " + std::to_string((int)g_boot_seconds) +
+                    " s; background trainer starts");
+            g_trainer = std::thread([] { trainerLoop(); });
+        }
+    } catch (...) {
+        logLine("palm bridge: boot failed, legacy reply path stays in use");
+    }
+}
+
+bool ready() {
+    try { return Model::get().ready(); } catch (...) { return false; }
+}
+
+std::string reply(const std::string& input, const CognitiveField& field,
+                  const Percept& percept) {
+    try {
+        if (!ready()) return std::string();
+        Model& model = Model::get();
+        Web& web = Web::get();
+        const int V = model.vocabSize();
+        if (V <= 0) return std::string();
+
+        // ── 1. parse ─────────────────────────────────────────────────────
+        std::vector<std::string> inWords = Model::words(input);
+        if (inWords.empty()) return std::string();
+
+        static const std::unordered_set<std::string> stop = stopWords();
+        std::vector<std::string> seeds;
+        std::unordered_set<std::string> seedSet;
+        for (const auto& w : inWords) {
+            if (!isWordLike(w) || stop.count(w) || seedSet.count(w)) continue;
+            seedSet.insert(w);
+            seeds.push_back(w);
+        }
+        if (seeds.empty()) {
+            for (const auto& w : inWords) {
+                if (!isWordLike(w) || seedSet.count(w)) continue;
+                seedSet.insert(w);
+                seeds.push_back(w);
+            }
+        }
+        if (seeds.empty()) return std::string();
+
+        // ── 2. retrieve ──────────────────────────────────────────────────
+        std::unordered_map<std::string, double> evidence;  // word -> raw evidence
+        auto addEvidence = [&](const std::string& w, double v) {
+            if (!isWordLike(w) || stop.count(w) || !std::isfinite(v)) return;
+            evidence[w] += v;
+        };
+        std::unordered_set<std::string> promptSet;
+        for (const auto& s : seeds) {
+            promptSet.insert(s);
+            addEvidence(s, 1.0);
+        }
+        std::vector<std::pair<std::string, double>> spread;
+        try { spread = web.spread(seeds, 3, 24); } catch (...) {}
+        for (const auto& [w, mass] : spread) addEvidence(w, clamp01(mass) * 2.0);
+        for (const auto& s : seeds) {
+            try {
+                for (const auto& n : web.neighbours(s, 4)) addEvidence(n.first, n.second * 0.8);
+            } catch (...) {}
+        }
+        for (const auto& s : seeds) {
+            try {
+                for (const auto& rt : web.relationTokens(s, 4)) {
+                    const std::size_t colon = rt.find(':');
+                    if (colon != std::string::npos && colon + 1 < rt.size())
+                        addEvidence(lowerAscii(rt.substr(colon + 1)), 0.7);
+                }
+            } catch (...) {}
+        }
+
+        std::vector<std::string> derived;
+        try { derived = web.derive(seeds, 8); } catch (...) {}
+        std::unordered_set<std::string> derivedSet;
+        for (const auto& d : derived) {
+            for (const auto& w : Model::words(d)) {
+                if (!isWordLike(w) || stop.count(w)) continue;
+                if (w == "hops" || w == "hop" || w == "derived" || w == "rule" ||
+                    w == "part" || w == "kind" || w == "type" || w == "svo") continue;
+                derivedSet.insert(w);
+                addEvidence(w, 0.9);
+            }
+        }
+        for (const auto& a : field.anchors) {
+            const std::string w = lowerAscii(a);
+            if (isWordLike(w) && !stop.count(w))
+                addEvidence(w, 0.9 * (0.5 + clamp01(field.workspace)));
+        }
+        // An open goal pulls the words that answer the prompt.
+        if (field.goal > 0.0) {
+            for (const auto& s : seeds) addEvidence(s, 0.5 * clamp01(field.goal));
+        }
+
+        // The substrate opens or closes the bias: phi couples the layers, so
+        // high integration means the web speaks louder.
+        const double phi = clamp01(field.phi);
+        const double biasScale = 0.6 + 0.8 * phi;
+
+        // ── 3. propose ───────────────────────────────────────────────────
+        std::vector<int> promptIds;
+        promptIds.push_back(model.userTagId());
+        for (const auto& w : inWords) promptIds.push_back(model.idOf(w));
+        promptIds.push_back(model.irisTagId());
+
+        std::vector<std::string> tokens((std::size_t)V);
+        for (int id = 0; id < V; ++id) {
+            try { tokens[(std::size_t)id] = model.tokenOf(id); } catch (...) {}
+        }
+        std::vector<double> staticBias((std::size_t)V, 0.0);
+        for (int id = 0; id < V; ++id) {
+            const auto it = evidence.find(tokens[(std::size_t)id]);
+            if (it != evidence.end()) staticBias[(std::size_t)id] = biasScale * 3.0 * it->second;
+            if (promptSet.count(tokens[(std::size_t)id])) staticBias[(std::size_t)id] += biasScale * 4.0;
+        }
+
+        const double curiosity = clamp01(field.curiosity > 0.0 ? field.curiosity : 0.5);
+        const double pe = clamp01(field.prediction_error);
+        int K = (int)std::lround(3.0 + 2.0 * curiosity + 1.0 * pe);
+        K = (int)clampd((double)K, 3.0, 6.0);
+
+        const double T0 = baseTemperature(field, percept);
+
+        const std::uint64_t tick = (std::uint64_t)std::chrono::high_resolution_clock::now()
+                                       .time_since_epoch().count();
+        std::mt19937_64 rng(tick ^ ((std::uint64_t)(std::uintptr_t)&field << 1) ^
+                            ((std::uint64_t)inWords.size() * 0x9e3779b97f4a7c15ULL));
+
+        Attempt best, bestRaw;
+        bool haveBest = false, haveRaw = false;
+        for (int a = 0; a < K; ++a) {
+            const double T = clampd(T0 + 0.07 * ((double)a - 0.5 * (double)(K - 1)), 0.40, 1.10);
+            Attempt at = drawAttempt(tokens, V, model.unkId(), model.eosId(),
+                                     model.userTagId(), model.irisTagId(), promptIds,
+                                     staticBias, promptSet, derivedSet, T, rng, 14);
+            if (at.words.empty()) continue;
+            if (!haveRaw || at.score > bestRaw.score) { bestRaw = at; haveRaw = true; }
+            if (at.valid && at.violations == 0) {
+                if (!haveBest || at.score > best.score) { best = at; haveBest = true; }
+            }
+        }
+        if (!haveRaw) return std::string();
+        const Attempt& kept = haveBest ? best : bestRaw;
+
+        // ── 4/5. select and commit ───────────────────────────────────────
+        std::vector<std::string> out = kept.words;
+        if (out.empty()) return std::string();
+        if (isPunctToken(out.back()) && out.back() != "." && out.back() != "!" && out.back() != "?") {
+            while (!out.empty() && isPunctToken(out.back())) out.pop_back();
+        }
+        if (out.empty()) return std::string();
+        const std::string lastTok = out.back();
+        if (lastTok != "." && lastTok != "!" && lastTok != "?") out.push_back(".");
+
+        std::string text = joinWords(out);
+        for (char& c : text) {
+            if (std::isalpha((unsigned char)c)) {
+                c = (char)std::toupper((unsigned char)c);
+                break;
+            }
+        }
+
+        const double z = clamp01(curiosity * 0.5 + pe * 0.5 - 0.25);
+        const int keptAttempt = haveBest ? 1 : 0;
+        {
+            std::lock_guard<std::mutex> sl(g_stats_mu);
+            g_last.last_attempts = K;
+            g_last.last_quality = kept.score;
+            g_last.last_violations = kept.violations;
+            g_last.last_derived = derived;
+            char buf[512];
+            std::snprintf(buf, sizeof(buf),
+                          "kept the %s attempt of %d (score %.3f: lp %.2f cov %.2f ground %.2f "
+                          "grammar %.2f derived %.2f, %d contradictions); t=%.2f",
+                          keptAttempt ? "best valid" : "best raw", K, kept.score, kept.lpNorm,
+                          kept.coverage, kept.grounding, kept.grammar, kept.derived,
+                          kept.violations, z);
+            g_last.last_trace = buf;
+        }
+        return text;
+    } catch (...) {
+        return std::string();
+    }
+}
+
+Stats stats() {
+    Stats s;
+    try {
+        const auto ms = Model::get().stats();
+        s.ready = ms.ready;
+        s.vocab = ms.vocab;
+        s.params = (int)std::min<long long>(ms.params, 2000000000LL);
+        s.loss = ms.loss;
+        s.steps = ms.steps;
+        const auto ws = Web::get().stats();
+        s.web_built = ws.built;
+        s.web_nodes = ws.nodes;
+        s.web_edges = ws.edges;
+        s.web_triples = ws.triples;
+    } catch (...) {}
+    std::lock_guard<std::mutex> sl(g_stats_mu);
+    s.last_attempts = g_last.last_attempts;
+    s.last_quality = g_last.last_quality;
+    s.last_violations = g_last.last_violations;
+    s.last_derived = g_last.last_derived;
+    s.last_trace = g_last.last_trace;
+    return s;
+}
+
+void save() {
+    try { Model::get().save(); } catch (...) {}
+}
+
+void stop() {
+    g_stop.store(true);
+    if (g_trainer.joinable()) {
+        if (g_trainer.get_id() == std::this_thread::get_id()) g_trainer.detach();
+        else g_trainer.join();
+    }
+}
+
+}  // namespace palmbridge
+}  // namespace iris

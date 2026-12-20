@@ -233,6 +233,73 @@ loaded on the next start.
 
 ---
 
+## The PaLM decoder, the semantic web and the reasoning loop
+
+The reply now comes from three new modules: a small PaLM-style decoder
+(`src/palm.{h,cpp}`), a typed semantic web with a rule engine
+(`src/semantic_web.{h,cpp}`), and the cognitive cycle that joins them to the
+substrate (`src/palm_bridge.{h,cpp}`). The old composer stays as the fallback
+when the decoder is not ready.
+
+**The decoder.** Dense, decoder-only transformer: one pre-LayerNorm, attention
+and SwiGLU MLP in parallel on the same normalised input, RoPE, causal mask,
+no biases, tied input/output embeddings, logits scaled by `1/sqrt(d_model)`.
+Configuration: 3 layers, `d_model` 96, 4 heads, `d_ff` 384, context 64,
+4,096-token word vocabulary (lower case, punctuation split), 835,968
+parameters. Tokens are words, so every token is also a node of the web.
+AdamW, gradient clipping, hand-written backward pass, OpenMP on the rows.
+
+**Training.** The first boot trains for 90 s and saves `model/palm.bin`. A
+background thread then trains 40 s and saves, every 45 s, so the model keeps
+improving while the engine runs. Later boots load the file and start at once.
+Measured on this machine: after 150 s, 8,552 steps, loss 5.69 (ppl 295); after
+180 s more, 18,743 steps and 405k tokens, loss 5.16 (ppl 174).
+
+**The semantic web.** 28,065 nodes, 29,899 edges and 7,419 triples built from
+the corpus in about one second. Edge types: `next`, `near` (PPMI), `is-a`,
+`part-of`, `cause`, `antonym`, and `svo`. It offers personalised PageRank
+(`spread`), relation tokens (`is-a:animal`), a rule engine (`prove`: symmetry
+for `near`/`antonym`, transitive chains for `is-a`/`part-of`/`cause` up to 3
+hops), `derive` (facts the prompt implies), `contradicts` (negated `is-a` and
+antonym claims), `ground` (a deterministic grounded vector) and vector-symbolic
+binding (`bind`, `bundle`, `unbind`, `encodeTriple` with SUBJ / REL / OBJ
+roles). Pattern extraction is heuristic, so some facts are noise; every triple
+carries a confidence and a source (`corpus` or `user`).
+
+**One turn.** Prompt words are seeds. Spreading activation, relations of those
+words and derived facts become a bonus map. The decoder draws 3 to 6 attempts
+of up to 14 tokens each, with the logits biased by: web evidence (scaled by
+`phi`), a direct bonus for prompt words, an early boost for the subject words
+(steps 0 to 2), a bonus for words that follow the last word in the web (flow),
+a penalty for repeated content words, and the workspace anchors and open goal
+from the substrate. Curiosity, arousal and certainty set the temperature; the
+substrate sets the number of attempts. Each attempt passes a grammar gate and
+the rule-engine contradiction check; the best-scoring attempt is kept. The
+reply effect flows back through `cognition::commit` as before.
+
+**Substrate.** The global workspace supplies anchors, the goal pulls its
+words, `phi` sets the strength of the whole bias, qualia closes the
+temperature, and the rule engine is the verifier. `GET /api/chat` now also
+returns `"palm": {vocab, params, loss, steps, attempts, quality, violations,
+web_nodes, web_edges, web_triples, derived, trace}`.
+
+Examples from the offline check at loss 5.16:
+
+```
+Q: what is a dog?                A: Dog is a man and the whale of the same time.
+Q: tell me about the ocean       A: The ocean of it was a man.
+Q: how does the internet work?   A: Work the internet government of the house of the whale.
+```
+
+The sentences are grammatical and on the prompt's subject, but they are still
+shallow: the model has seen 405k tokens, a fraction of one corpus pass. The
+background trainer keeps going, and every save is a better model.
+
+Tools: `tools/palm_check.cpp` (decoder self-test), `tools/web_check.cpp`
+(17 web and rule checks), `tools/bridge_check.cpp` (offline reply check).
+
+---
+
 ## The growing RNN brain
 
 [`src/hyperbrain.{h,cpp}`](src/hyperbrain.h) scores what comes next. There is
@@ -509,6 +576,9 @@ src/
   metacognition_module.*  self-model
   introspection.*         self-observer, memory loop, active training
   hyperbrain.*            the growing RNN brain: nodes, domains, deep training
+  palm.{h,cpp}            the PaLM-style decoder: block, training, vocabulary, checkpoint
+  semantic_web.{h,cpp}    the typed web of meaning, rule engine and vector binding
+  palm_bridge.{h,cpp}     the cognitive cycle: web, decoder, substrate, verification
   corpus_boot.*           downloads both corpora and reads them as sentences
   boot_animation.*        the ASCII I.R.I.S aperture at startup
   memory_system.*         episodic memory

@@ -11,6 +11,7 @@
 #include "seed_book.h"
 #include "seed_modern.h"
 #include "hyperbrain.h"
+#include "palm_bridge.h"
 
 #include <algorithm>
 #include <cctype>
@@ -1659,6 +1660,75 @@ std::string Language::respond(const std::string& input, const Percept& percept) 
                 linkTurn(trimmed, sentence);
                 return sentence;
             }
+        }
+    }
+
+    // The PaLM-style decoder answers when it is ready: the semantic web,
+    // the rule engine and the substrate build the reply. The legacy composer
+    // below stays as the fallback for when the decoder is not ready.
+    if (iris::palmbridge::ready()) {
+        std::string r;
+        try { r = iris::palmbridge::reply(trimmed, field_, percept); } catch(...) { r.clear(); }
+        if (!r.empty()) {
+            const iris::palmbridge::Stats ps = iris::palmbridge::stats();
+            std::vector<std::string> rwords = tokenize(r);
+            token_reasoning_.clear();
+            for (const std::string& w : rwords) {
+                ReasonStep step;
+                step.word = w;
+                step.why = "palm";
+                step.score = ps.last_quality;
+                token_reasoning_.push_back(step);
+            }
+            sentence_reasoning_.clear();
+            sentence_reasoning_.push_back(
+                "palm decoder answered over " + std::to_string(ps.web_edges) +
+                " web edges and " + std::to_string(ps.last_derived.size()) +
+                " derived fact(s)");
+            std::ostringstream summary;
+            summary << "kept the attempt that reads best (quality " << std::fixed
+                    << std::setprecision(3) << ps.last_quality << " of " << ps.last_attempts
+                    << "): " << rwords.size() << " tokens; violations "
+                    << ps.last_violations;
+            if (!ps.last_trace.empty()) summary << "; " << ps.last_trace;
+            reasoning_summary_ = summary.str();
+            last_reply_ = r;
+            last_plan_ = "palm decoder · " + std::to_string(ps.last_attempts) +
+                         " attempts · " + std::to_string(ps.last_derived.size()) +
+                         " derived facts · " + std::to_string(ps.last_violations) +
+                         " violations";
+
+            std::vector<std::string> content;
+            for (const std::string& w : in_words)
+                if (w != TURN && !isDeterminer(w) && !isFunctionWord(w)) content.push_back(w);
+            const std::set<std::string> rset(rwords.begin(), rwords.end());
+            std::size_t hit = 0;
+            for (const std::string& w : content)
+                if (rset.count(w) != 0) ++hit;
+            const double coverage = content.empty()
+                                        ? 0.0
+                                        : (double)hit / (double)content.size();
+
+            effect_ = ReplyEffect{};
+            effect_.prompt = trimmed;
+            effect_.reply = r;
+            effect_.words = rwords;
+            effect_.prompt_words = in_words;
+            effect_.quality = ps.last_quality;
+            effect_.coverage = coverage;
+            effect_.flow = 0.0;
+            effect_.temperature = 1.0;
+            effect_.valence = percept.valence;
+            effect_.attempts = ps.last_attempts;
+            effect_.valid = true;
+
+            for (std::size_t i = 0; i + 2 < effect_.words.size(); ++i)
+                recent_trigrams_.insert(effect_.words[i] + "\x1f" + effect_.words[i + 1] +
+                                        "\x1f" + effect_.words[i + 2]);
+            while (recent_trigrams_.size() > 240) recent_trigrams_.erase(recent_trigrams_.begin());
+
+            linkTurn(trimmed, r);
+            return r;
         }
     }
 

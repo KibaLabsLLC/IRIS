@@ -48,6 +48,9 @@ MODULE_SRCS := $(SRC)iris_language.cpp \
                $(SRC)introspection.cpp \
                $(SRC)hyperbrain.cpp \
                $(SRC)self_web.cpp \
+               $(SRC)palm.cpp \
+               $(SRC)semantic_web.cpp \
+               $(SRC)palm_bridge.cpp \
                $(SRC)corpus_boot.cpp \
                $(SRC)cognition_bridge.cpp \
                $(SRC)seed_book.cpp \
@@ -72,6 +75,9 @@ HEADERS := $(SRC)uac.h \
            $(SRC)grammar_engine.h \
            $(SRC)introspection.h \
            $(SRC)hyperbrain.h \
+           $(SRC)palm.h \
+           $(SRC)semantic_web.h \
+           $(SRC)palm_bridge.h \
            $(SRC)corpus_boot.h \
            $(SRC)cognition_bridge.h \
            $(SRC)seed_book.h \

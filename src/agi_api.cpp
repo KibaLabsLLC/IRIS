@@ -4,6 +4,7 @@
 #include "hyperbrain.h"
 #include "self_web.h"
 #include "cognition_bridge.h"
+#include "palm_bridge.h"
 #include <sstream>
 #include <iomanip>
 
@@ -121,6 +122,23 @@ HttpResponse AGI_API::handle_chat(const HttpRequest& req) {
         const iris::BrainStats bs = iris::HyperBrain::get().stats();
         const iris::CognitiveField fld = iris::cognition::snapshot();
         const iris::ReplyEffect eff = iris::language().lastEffect();
+        const iris::palmbridge::Stats ps = iris::palmbridge::stats();
+        std::ostringstream palm;
+        palm << "{\"ready\":" << (ps.ready ? "true" : "false")
+             << ",\"vocab\":" << ps.vocab
+             << ",\"params\":" << ps.params
+             << ",\"loss\":" << std::fixed << std::setprecision(3) << ps.loss
+             << ",\"steps\":" << ps.steps
+             << ",\"attempts\":" << ps.last_attempts
+             << ",\"quality\":" << std::fixed << std::setprecision(3) << ps.last_quality
+             << ",\"violations\":" << ps.last_violations
+             << ",\"web_nodes\":" << ps.web_nodes
+             << ",\"web_edges\":" << ps.web_edges
+             << ",\"web_triples\":" << ps.web_triples
+             << ",\"derived\":[";
+        for (std::size_t i = 0; i < ps.last_derived.size(); ++i)
+            palm << (i ? "," : "") << "\"" << json_escape(ps.last_derived[i]) << "\"";
+        palm << "],\"trace\":\"" << json_escape(ps.last_trace) << "\"}";
         std::ostringstream oss;
         oss << "{\"status\":\"ok\",\"response\":\"" << json_escape(sanitized)
             << "\",\"self\":\"" << json_escape(iris::Observer::get().stateReport())
@@ -154,7 +172,9 @@ HttpResponse AGI_API::handle_chat(const HttpRequest& req) {
             << ",\"loss\":" << bs.loss
             << ",\"seconds\":" << bs.seconds
             << ",\"embed_dim\":" << iris::SEM_DIM
-            << ",\"context_window\":" << iris::CONTEXT_WINDOW << "}}";
+            << ",\"context_window\":" << iris::CONTEXT_WINDOW << "}"
+            << ",\"palm\":" << palm.str()
+            << "}";
         resp.body = oss.str();
     } catch (const std::exception& e) {
         resp.body = "{\"status\":\"error\",\"message\":\"" + json_escape(e.what()) + "\"}";
