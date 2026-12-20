@@ -142,6 +142,13 @@ HttpResponse AGI_API::handle_chat(const HttpRequest& req) {
              << ",\"derived\":[";
         for (std::size_t i = 0; i < ps.last_derived.size(); ++i)
             palm << (i ? "," : "") << "\"" << json_escape(ps.last_derived[i]) << "\"";
+        palm << "],\"relation_tokens\":[";
+        for (std::size_t i = 0; i < ps.last_relation_tokens.size(); ++i)
+            palm << (i ? "," : "") << "\"" << json_escape(ps.last_relation_tokens[i]) << "\"";
+        palm << "],\"tree_search\":" << (ps.last_tree_search ? "true" : "false")
+             << ",\"tree\":[";
+        for (std::size_t i = 0; i < ps.last_tree.size(); ++i)
+            palm << (i ? "," : "") << "\"" << json_escape(ps.last_tree[i]) << "\"";
         palm << "],\"trace\":\"" << json_escape(ps.last_trace) << "\"}";
         std::ostringstream oss;
         oss << "{\"status\":\"ok\",\"response\":\"" << json_escape(sanitized)

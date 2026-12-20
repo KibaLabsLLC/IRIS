@@ -62,14 +62,23 @@ int main(int argc, char** argv) {
         "how does the internet work?",
         "tell me about the ocean",
         "why is the sky blue?",
-        "what is a dog?"};
+        "what is a dog?",
+        "why does a man want money?"};
     for (int i = 1; i < argc; ++i) prompts.push_back(argv[i]);
     for (const auto& q : prompts) {
         std::string r = iris::palmbridge::reply(q, f, p);
         auto st = iris::palmbridge::stats();
-        std::printf("Q: %s\nA: %s\n   q=%.3f attempts=%d violations=%d derived=%zu | %s\n",
+        std::printf("Q: %s\nA: %s\n   q=%.3f attempts=%d violations=%d derived=%zu rel=%zu tree=%zu%s | %s\n",
                     q.c_str(), r.c_str(), st.last_quality, st.last_attempts, st.last_violations,
-                    st.last_derived.size(), st.last_trace.c_str());
+                    st.last_derived.size(), st.last_relation_tokens.size(), st.last_tree.size(),
+                    st.last_tree_search ? " (search)" : "", st.last_trace.c_str());
+        if (!st.last_relation_tokens.empty() || !st.last_tree.empty()) {
+            std::printf("   rel:");
+            for (const auto& t : st.last_relation_tokens) std::printf(" %s", t.c_str());
+            std::printf(" | tree:");
+            for (const auto& t : st.last_tree) std::printf(" [%s]", t.c_str());
+            std::printf("\n");
+        }
     }
     return 0;
 }

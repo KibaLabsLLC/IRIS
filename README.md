@@ -267,10 +267,12 @@ the corpus in about half a second: 2,769 `near` links, 216 `is-a`, 2 `part-of`,
 `part-of`, `cause`, `antonym`, and `svo`. It offers personalised PageRank
 (`spread`), relation tokens (`is-a:animal`), a rule engine (`prove`: symmetry
 for `near`/`antonym`, transitive chains for `is-a`/`part-of`/`cause` up to 3
-hops), `derive` (facts the prompt implies), `contradicts` (negated `is-a` and
-antonym claims), `ground` (a deterministic grounded vector) and vector-symbolic
-binding (`bind`, `bundle`, `unbind`, `encodeTriple` with SUBJ / REL / OBJ
-roles).
+hops), `derive` (facts the prompt implies), `deriveTree` (depth-3 tree search
+over derived claims: each node is a claim, a step the rule engine cannot prove
+or that repeats a word is pruned, depth capped at 3), `contradicts` (negated
+`is-a` and antonym claims), `ground` (a deterministic grounded vector) and
+vector-symbolic binding (`bind`, `bundle`, `unbind`, `encodeTriple` with
+SUBJ / REL / OBJ roles).
 
 Extraction is strict. Facts come only from clear patterns (`X is a Y` when
 both sides are noun-like and the phrase ends there, `X is a kind of Y`,
@@ -287,18 +289,32 @@ source (`corpus`, `seed` or `user`).
 **One turn.** Prompt words are seeds. Spreading activation, relations of those
 words and derived facts become a bonus map (kept light, so the decoder leads).
 Only solid facts (confidence at least 0.60) reach this map.
+**Relation tokens in the context window:** the top solid triples of the prompt
+entities (at most 4, ranked by how many prompt words touch the same triple)
+are written as context words before the subject, e.g. `kind money man` for
+`man is-a money` and `kind animal kind pet cat` for `cat`. Each relation has a
+one-word label the vocabulary knows (`is-a` → `kind`, `part-of` → `part`,
+`cause` → `cause`, `antonym` → `opposite`). With no in-vocabulary triple the
+context is just the subject word, as before.
+**Depth-3 tree search:** for a `why`, `how` or `compare` question the web runs
+`deriveTree` from the seeds. Each node is a derived claim `(subject, relation,
+object)`; a step is kept only when the rule engine proves the solid edge and
+the word is not already on the path; depth is capped at 3 and 12 claims are
+kept. The chains are reported in `/api/chat` (`tree`) and their new words,
+deeper claims weighted less, join the derived facts.
 The reply opens on the prompt's subject word, the first seed the vocabulary
 knows, and the decoder continues from that word the way it continues a corpus
 sentence. It draws 3 to 6 attempts of up to 16 more tokens each, with the
 logits biased by: web evidence (modest, scaled by `phi`), a bonus for unused
 prompt words (strongest at the start), a small bonus for words that follow the
 last word in the web (flow), a penalty for repeated content words, and the
-workspace anchors and open goal from the substrate. Curiosity, arousal and
-certainty set the temperature; the substrate sets the number of attempts. A
-reply is valid when it names a prompt word, passes the grammar gate (at least
-one verb, no doubled determiners, no content word three times) and the
-rule-engine contradiction check; for a definition question (`what is ...`) the
-second word must be a linking verb (`Cat is ...`). The best-scoring attempt is
+workspace anchors and open goal from the substrate. For a definition question
+the linking verbs get a push right after the subject and a higher score
+weight. Curiosity, arousal and certainty set the temperature; the substrate
+sets the number of attempts. A reply is valid when it names a prompt word,
+passes the grammar gate (at least one verb, no doubled determiners, no content
+word three times) and the rule-engine contradiction check; for a definition
+question (`what is ...`) the second word must be a linking verb (`Cat is ...`). The best-scoring attempt is
 kept: decoder confidence leads, then prompt coverage, web grounding, sentence
 shape, a linking verb after the subject and derived facts. Clean-up joins
 clipped endings (`it s` → `it's`), writes `i` as `I`, fixes `a` to `an` before
@@ -311,7 +327,7 @@ words, `phi` sets the strength of the whole bias, qualia closes the
 temperature, and the rule engine is the verifier. `GET /api/chat` now also
 returns `"palm": {vocab, params, loss, steps, attempts, quality, valid, lp,
 coverage, grounding, violations, web_nodes, web_edges, web_triples, derived,
-trace}`.
+relation_tokens, tree_search, tree, trace}`.
 
 Examples from `/api/chat` with the trained model (eval loss 4.18):
 
@@ -328,7 +344,7 @@ still not true answers: the corpus has no question-answer pairs, the model has
 out of vocabulary. The background trainer keeps going, and every save is a
 better model.
 
-**Measuring replies.** `tools/reply_prompts.txt` holds 20 fixed test prompts
+**Measuring replies.** `tools/reply_prompts.txt` holds 24 fixed test prompts
 and `tools/reply_bench.cpp` answers each one 3 times with fixed seeds, a fixed
 cognitive field and the current model. It prints one line per prompt and these
 means over all runs: prompt `coverage` (share of prompt words in the reply),
@@ -345,16 +361,37 @@ score. Because the seed is fixed, the same model gives the same numbers.
 /tmp/reply_bench --compare tools/reply_bench_baseline.txt
 ```
 
-The baseline at 348,051 steps (loss 2.98) is: coverage 0.881, valid 0.967,
-subject_first 0.950, link_second 0.286, length 9.43, lp 0.768, grounding 0.215,
-quality 0.710. `--compare` prints the delta for each mean and lists every
-prompt whose coverage, validity, linking verb or quality changed. `--model
-FILE` and `--runs N` are also supported. Stop the app (or point `--model` at a
-fixed copy) before comparing loop changes: the background trainer changes
+The baseline at 352,486 steps is: coverage 0.882, valid 1.000, subject_first
+0.958, link_second 0.762, length 10.15, lp 0.734, grounding 0.311, quality
+0.747. `--compare` prints the delta for each mean and lists every prompt whose
+coverage, validity, linking verb or quality changed. `--model FILE` and
+`--runs N` are also supported. Stop the app (or point `--model` at a fixed
+copy) before comparing loop changes: the background trainer changes
 `model/palm.bin`, and the comparison notes when the step count differs.
 
+Measured before and after the relation-token / tree-search change, on the same
+model (352,486 steps), 24 prompts, 3 runs each:
+
+| metric | before | after | delta |
+|---|---|---|---|
+| coverage | 0.877 | 0.882 | +0.005 |
+| valid | 0.986 | 1.000 | +0.014 |
+| subject_first | 0.958 | 0.958 | 0.000 |
+| link_second | 0.476 | 0.762 | +0.286 |
+| length | 10.63 | 10.15 | -0.47 |
+| lp | 0.745 | 0.734 | -0.011 |
+| grounding | 0.284 | 0.311 | +0.026 |
+| quality | 0.730 | 0.747 | +0.018 |
+
+The first relation-token version used the two-word `is a` label; it scored
+quality 0.719 and link_second 0.405. The one-word label (`kind`) plus the
+linking-verb push raised both; the push alone gives link_second 0.667 and
+quality 0.749. The tree search changed only the `compare a father and a whale`
+prompt on this set (quality 0.720 → 0.787): it reached the depth-3 chain
+`father is-a man is-a money is-a matter`, which the 2-hop `derive` misses.
+
 Tools: `tools/palm_check.cpp` (decoder self-test), `tools/web_check.cpp`
-(25 web and rule checks), `tools/bridge_check.cpp` (offline reply check),
+(32 web and rule checks), `tools/bridge_check.cpp` (offline reply check),
 `tools/reply_bench.cpp` (fixed-prompt reply benchmark).
 
 ---

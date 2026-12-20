@@ -14,8 +14,10 @@ decoder (3 layers, d_model 96, 4 heads, d_ff 384, context 64, 4,096-word
 vocabulary, 835,968 parameters, AdamW, checkpoint `model/palm.bin`).
 `src/semantic_web.{h,cpp}` is the typed web: 28,065 nodes, 21,313 edges and
 3,060 triples (258 solid facts beside the `near` links), with personalised
-PageRank, a rule engine (`prove`, `derive`, `contradicts`), grounded vectors
-and SUBJ/REL/OBJ vector binding. Relation extraction is strict: the loose
+PageRank, a rule engine (`prove`, `derive`, `deriveTree`, `contradicts`),
+grounded vectors and SUBJ/REL/OBJ vector binding. `deriveTree` is the depth-3
+tree search over derived claims: a node is a claim, a step the rule engine
+cannot prove or that repeats a word is pruned, and depth is capped at 3. Relation extraction is strict: the loose
 `the X of the Y` part-of rule and the `makes` / `brings` cause rules were
 removed, modifier words (adjectives, participles, adverbs, numbers) are
 rejected, repeats raise confidence by 0.05, and only facts with confidence at
@@ -35,14 +37,20 @@ the prompt's subject word and the decoder continues from it; web evidence is
 light so the decoder leads; a reply must name a prompt word, contain a verb
 and, for `what is ...` questions, put a linking verb after the subject; text
 clean-up fixes clipped endings, `i` → `I`, `a` → `an` and hanging glue words.
-Tuning is measured: `tools/reply_prompts.txt` holds 20 fixed prompts and
-`tools/reply_bench.cpp` answers them 3 times each with fixed seeds and a fixed
-field, then reports coverage, validity, subject-first, linking verb, length,
-decoder confidence, grounding and quality, with `--save` /
-`--compare` for before and after numbers (`tools/reply_bench_baseline.txt` is
-the recorded baseline). What remains from the plan as future work: the
-relation-token injection into the context window and the depth-3 tree search
-over derived claims (the scratchpad and derive step are in place).
+Two pieces of the reasoning loop followed. Relation tokens from the web are
+written into the decoder context before the subject (`kind animal kind pet
+cat`; one-word relation labels, at most 4 triples ranked by salience). For
+`why` / `how` / `compare` questions the loop runs the depth-3 tree search over
+derived claims (`deriveTree`); its chains are shown in `/api/chat` and their
+new words join the derived facts. Tuning is measured: `tools/reply_prompts.txt`
+holds 24 fixed prompts and `tools/reply_bench.cpp` answers them 3 times each
+with fixed seeds and a fixed field, then reports coverage, validity,
+subject-first, linking verb, length, decoder confidence, grounding and
+quality, with `--save` / `--compare` for before and after numbers
+(`tools/reply_bench_baseline.txt` is the recorded baseline). On the same model
+(352,486 steps) the relation tokens and tree search moved quality 0.730 →
+0.747 and link_second 0.476 → 0.762 over the 24 prompts; a two-word `is a`
+label was measured worse (quality 0.719, link_second 0.405) and replaced.
 
 ---
 
@@ -198,12 +206,15 @@ Three layers, in order of effort:
    128–256 dims (the 2048-d table is 123 MB; propagate a projection, not the
    whole thing). This gives every token a web-shaped meaning, including words
    with thin corpus counts.
-2. **Relation tokens in the attention window** (K-BERT style).
-   When a token names an entity with a few edges, insert its top-k triples as
-   extra context tokens in the prompt: `cat | is-a: animal | part-of: tail`.
-   The visible attention mask lets the mention see its triple tokens. Costs
-   context slots; choose k by salience (how many prompt words touch the
-   entity).
+2. **Relation tokens in the attention window** (K-BERT style). Built in
+   `palm_bridge.cpp`. When a token names an entity with a few edges, insert its
+   top-k triples as extra context tokens before the mention: at most 4 solid
+   triples, ranked by salience (how many prompt words touch the same triple),
+   with one-word relation labels the vocabulary knows (`is-a` → `kind`,
+   `part-of` → `part`, `cause` → `cause`, `antonym` → `opposite`), e.g.
+   `kind animal cat`. The decoder reads context causally, so the tokens sit
+   before the subject word. The two-word `is a` label was tried first and
+   measured worse; it reads as grammar and pulls the reply off the subject.
 3. **Vector-symbolic memory** (for reasoning, see §4).
    Encode triples as semantic pointers: `t = (SUBJ ⊛ cat) + (REL ⊛ eat) +
    (OBJ ⊛ fish)` with circular convolution (`⊛`) binding and vector addition
@@ -257,7 +268,11 @@ engine:
    self-consistency with an explicit verifier instead of a vote.
 5. **Tree search over steps** only when a question has a "why/how/compare"
    shape (detected by the prompt words). Each node is a derived claim; prune
-   when the rule engine rejects the step. Depth cap 3.
+   when the rule engine rejects the step. Depth cap 3. Built as `deriveTree`
+   in `semantic_web.cpp` and called from the reply loop: steps run over solid
+   `is-a`, `part-of` and `cause` edges, a step is pruned when `prove` fails or
+   the next word is already on the path, at most 12 claims are kept and
+   `/api/chat` reports them in `tree`.
 6. **Active inference.** Prediction error from the field sets the number of
    extra samples and whether to ask a clarifying question when the best
    candidate scores near the runner-up. Uncertainty is a reason to probe, not

@@ -13,6 +13,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -643,6 +644,93 @@ public:
         return out;
     }
 
+    // Tree search over derived claims: root words are prompt words, each edge
+    // is a rule step on a forward fact relation (is-a, part-of, cause). The
+    // rule engine (proveLocked) checks every step; a step it does not prove,
+    // or a step that repeats a word on the path, is pruned. Depth is capped
+    // at 3 so the tree cannot run away on the noisy corpus graph.
+    std::vector<Claim> deriveTreeLocked(const std::vector<std::string>& seeds, int maxDepth,
+                                        int maxClaims, int* pruned) const {
+        std::vector<Claim> out;
+        int prunedCount = 0;
+        maxDepth = std::max(1, std::min(maxDepth, 3));
+        maxClaims = std::max(1, maxClaims);
+        struct Node {
+            std::string root;              // seed the chain starts from
+            std::string word;              // word at the end of the chain
+            std::vector<std::string> path; // word, rel, word, rel, ...
+            double conf = 1.0;             // weakest edge on the chain
+        };
+        auto byConf = [](const std::pair<std::string, double>& a,
+                         const std::pair<std::string, double>& b) {
+            if (a.second != b.second) return a.second > b.second;
+            return a.first < b.first;
+        };
+        std::set<std::tuple<std::string, std::string, std::string>> seen;
+        std::set<std::string> rootSeen;
+        std::vector<Node> frontier;
+        for (const auto& raw : seeds) {
+            const std::string s = stem(raw);
+            if (!usable(s) || !rootSeen.insert(s).second) continue;
+            frontier.push_back(Node{s, s, {s}, 1.0});
+        }
+        static const char* const rels[] = {"is-a", "part-of", "cause"};
+        for (int depth = 1; depth <= maxDepth && !frontier.empty(); ++depth) {
+            std::vector<Node> next;
+            for (const auto& nd : frontier) {
+                for (const char* rel : rels) {
+                    auto it = out_rel.find({nd.word, rel});
+                    if (it == out_rel.end()) continue;
+                    std::vector<std::pair<std::string, double>> objs(it->second.begin(),
+                                                                     it->second.end());
+                    std::sort(objs.begin(), objs.end(), byConf);
+                    int taken = 0;
+                    for (const auto& kv : objs) {
+                        const std::string& to = kv.first;
+                        if (!solid(rel, kv.second)) continue;
+                        // Rule engine check: the step must be provable and
+                        // must not return to a word already on the path.
+                        const bool cycle = std::find(nd.path.begin(), nd.path.end(), to) !=
+                                           nd.path.end();
+                        if (cycle || !proveLocked(nd.word, rel, to, nullptr, 1)) {
+                            ++prunedCount;
+                            continue;
+                        }
+                        const double conf = std::min(nd.conf, kv.second);
+                        std::vector<std::string> path = nd.path;
+                        path.push_back(rel);
+                        path.push_back(to);
+                        std::string readable = path[0];
+                        for (std::size_t j = 1; j + 1 < path.size(); j += 2)
+                            readable += " " + path[j] + " " + path[j + 1];
+                        Claim c;
+                        c.subject = nd.root;
+                        c.relation = rel;
+                        c.object = to;
+                        c.depth = depth;
+                        c.confidence = conf;
+                        c.path = readable;
+                        if (seen.insert({nd.root, rel, to}).second) out.push_back(c);
+                        next.push_back(Node{nd.root, to, std::move(path), conf});
+                        if (++taken >= 4) break;
+                    }
+                }
+            }
+            frontier.swap(next);
+            if (frontier.size() > 200) frontier.resize(200);
+        }
+        std::sort(out.begin(), out.end(), [](const Claim& a, const Claim& b) {
+            if (a.confidence != b.confidence) return a.confidence > b.confidence;
+            if (a.depth != b.depth) return a.depth > b.depth;
+            if (a.subject != b.subject) return a.subject < b.subject;
+            if (a.relation != b.relation) return a.relation < b.relation;
+            return a.object < b.object;
+        });
+        if ((int)out.size() > maxClaims) out.resize((std::size_t)maxClaims);
+        if (pruned) *pruned = prunedCount;
+        return out;
+    }
+
     std::vector<std::pair<std::string, double>> neighboursLocked(const std::string& word,
                                                                  int topK) const {
         const std::string w = stem(word);
@@ -962,6 +1050,13 @@ std::vector<std::string> Web::derive(const std::vector<std::string>& promptWords
     auto& d = impl();
     std::lock_guard<std::mutex> lock(d.mu);
     return d.deriveLocked(promptWords, maxDerived);
+}
+
+std::vector<Claim> Web::deriveTree(const std::vector<std::string>& promptWords, int maxDepth,
+                                   int maxClaims, int* pruned) const {
+    auto& d = impl();
+    std::lock_guard<std::mutex> lock(d.mu);
+    return d.deriveTreeLocked(promptWords, maxDepth, maxClaims, pruned);
 }
 
 bool Web::contradicts(const std::vector<std::string>& replyWords, int* violations) const {

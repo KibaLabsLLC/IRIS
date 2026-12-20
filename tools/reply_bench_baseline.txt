@@ -2,25 +2,29 @@
 # meta: model, steps, loss, vocab, prompts, runs
 # mean: coverage valid subject_first link_second link_prompts length lp grounding quality
 # prompt: index coverage valid subject_first link_second length lp grounding quality reply0 prompt
-meta	model=model/palm.bin	steps=348051	loss=2.9797	vocab=4096	prompts=20	runs=3
-mean	coverage=0.8806	valid=0.9667	subject_first=0.9500	link_second=0.2857	link_prompts=14	length=9.4333	lp=0.7678	grounding=0.2153	quality=0.7101
-prompt	1	1.0000	1.0000	1.0000	0.3333	8.6667	0.8084	0.2083	0.7597	Cat and the united states on december.	what is a cat?
-prompt	2	1.0000	1.0000	1.0000	0.0000	11.3333	0.8524	0.1365	0.7330	Dog the film in the comedy series is an american television awards and a golden globe award.	what is a dog?
-prompt	3	0.0000	0.6667	0.0000	0.0000	5.3333	0.7531	0.0000	0.3795	A man who is to do.	what is a computer?
-prompt	4	1.0000	1.0000	1.0000	1.0000	11.6667	0.8112	0.1417	0.8181	Machine has been a very good man.	what is a machine?
-prompt	5	1.0000	1.0000	1.0000	0.0000	11.0000	0.5751	0.1810	0.6339	Ocean all men are as a very own.	what is the ocean?
-prompt	6	1.0000	1.0000	1.0000	0.0000	11.6667	0.7178	0.1726	0.6869	Ocean and all the men are too much of a very long time.	tell me about the ocean
-prompt	7	0.8333	1.0000	1.0000	0.0000	11.0000	0.5625	0.2730	0.6186	Sky and the boat had been a blue air of mind.	why is the sky blue?
-prompt	8	0.8333	1.0000	1.0000	0.0000	14.6667	0.7549	0.2143	0.6702	Internet work on july and was released in the united states by george vi.	how does the internet work?
-prompt	9	1.0000	1.0000	1.0000	0.6667	8.6667	0.7923	0.3286	0.8315	Whale fish are whales in the world of their most influential people.	what is a whale?
-prompt	10	1.0000	1.0000	1.0000	1.0000	7.3333	0.8359	0.2333	0.8528	Man is a very good little more than he is.	what is a man?
-prompt	11	1.0000	1.0000	1.0000	0.0000	8.6667	0.7478	0.3444	0.7474	House in the morning and we were there at last.	what is a house?
-prompt	12	1.0000	1.0000	1.0000	0.0000	11.3333	0.8259	0.1481	0.7246	Work in the film is a british television series of us.	what is work?
-prompt	13	1.0000	1.0000	1.0000	0.0000	5.0000	0.8962	0.3333	0.8022	Film and a leading actress.	what is a film?
-prompt	14	1.0000	0.6667	1.0000	0.0000	8.3333	0.7196	0.1778	0.6417	Music awards and had an academy award nomination.	what is music?
-prompt	15	1.0000	1.0000	1.0000	0.0000	10.0000	0.6996	0.1704	0.6964	Love and google have been named by time of the most influential people in the world.	what is love?
-prompt	16	1.0000	1.0000	1.0000	0.0000	9.3333	0.6723	0.2778	0.6843	Time I was in the city and had been there.	what is time?
-prompt	17	0.5000	1.0000	1.0000	0.0000	7.3333	0.8345	0.3611	0.6876	Ships are not so much as the same way.	how do ships sail?
-prompt	18	1.0000	1.0000	1.0000	1.0000	10.6667	0.8751	0.1448	0.8428	Country is one of the most influential people in the world.	what is a country?
-prompt	19	1.0000	1.0000	1.0000	0.0000	9.0000	0.9044	0.1667	0.7820	City born august is an american actress and singer.	tell me about a city
-prompt	20	0.4444	1.0000	1.0000	0.0000	7.6667	0.7178	0.2921	0.6081	People do not think.	why do people read books?
+meta	model=model/palm.bin	steps=352486	loss=4.7867	vocab=4096	prompts=24	runs=3
+mean	coverage=0.8819	valid=1.0000	subject_first=0.9583	link_second=0.7619	link_prompts=14	length=10.1528	lp=0.7345	grounding=0.3106	quality=0.7473
+prompt	1	1.0000	1.0000	1.0000	1.0000	9.6667	0.6829	0.2889	0.7900	Cat are in the united states by the new york times.	what is a cat?
+prompt	2	1.0000	1.0000	1.0000	0.0000	9.0000	0.7129	0.2500	0.6959	Dog that I have been a good man.	what is a dog?
+prompt	3	0.0000	1.0000	0.0000	1.0000	9.6667	0.8045	0.0000	0.5457	What is the best and there is a little to do with him.	what is a computer?
+prompt	4	1.0000	1.0000	1.0000	1.0000	5.6667	0.7832	0.2778	0.8265	Machine is the most interesting.	what is a machine?
+prompt	5	1.0000	1.0000	1.0000	1.0000	6.3333	0.6802	0.3056	0.7913	Ocean is a very remarkable man.	what is the ocean?
+prompt	6	1.0000	1.0000	1.0000	0.0000	9.0000	0.7727	0.2167	0.7140	Ocean and the old man's hands were to be so.	tell me about the ocean
+prompt	7	1.0000	1.0000	1.0000	0.0000	11.3333	0.6683	0.4508	0.7071	Sky and the blue sea were all in my eyes.	why is the sky blue?
+prompt	8	0.8333	1.0000	1.0000	0.0000	15.0000	0.6082	0.2722	0.6226	Internet and this is the most interesting work he's a very good one.	how does the internet work?
+prompt	9	1.0000	1.0000	1.0000	1.0000	11.3333	0.8108	0.2361	0.8534	Whale is a very serious one that is not the most interesting part of the world.	what is a whale?
+prompt	10	1.0000	1.0000	1.0000	1.0000	13.6667	0.8194	0.1845	0.8439	Man is a very serious one of the most interesting people.	what is a man?
+prompt	11	1.0000	1.0000	1.0000	1.0000	13.0000	0.6426	0.1917	0.7860	House were not a man who was to be at the first time and I think.	what is a house?
+prompt	12	1.0000	1.0000	1.0000	0.3333	13.3333	0.7864	0.1306	0.7404	Work the film received positive reviews from critics.	what is work?
+prompt	13	1.0000	1.0000	1.0000	1.0000	6.6667	0.7979	0.2500	0.8532	Film is a great deal.	what is a film?
+prompt	14	1.0000	1.0000	1.0000	1.0000	7.3333	0.7879	0.2500	0.8244	Music was an english actor.	what is music?
+prompt	15	1.0000	1.0000	1.0000	0.3333	7.0000	0.7168	0.4444	0.7857	Love and the film received positive reviews from critics.	what is love?
+prompt	16	1.0000	1.0000	1.0000	0.0000	14.0000	0.6520	0.2063	0.6666	Time he was a little in the room.	what is time?
+prompt	17	0.6667	1.0000	1.0000	0.0000	8.6667	0.6479	0.3333	0.6495	Ships are not so much as the same with the most of these men.	how do ships sail?
+prompt	18	1.0000	1.0000	1.0000	1.0000	12.0000	0.8202	0.1898	0.8282	Country is a series of the best known by the highest grossing film in the world.	what is a country?
+prompt	19	1.0000	1.0000	1.0000	0.0000	12.6667	0.9115	0.1587	0.8236	City is the most influential people in the world by a million.	tell me about a city
+prompt	20	0.3333	1.0000	1.0000	0.0000	9.3333	0.6746	0.2611	0.5762	People are in the united states by a young man.	why do people read books?
+prompt	21	1.0000	1.0000	1.0000	0.0000	8.6667	0.6554	0.6389	0.7577	Man would have been in his money.	why does a man want money?
+prompt	22	1.0000	1.0000	1.0000	0.0000	13.3333	0.6377	0.5556	0.7683	Father will have been love by the money in the drama film it has a little.	why does a father love money?
+prompt	23	0.6667	1.0000	1.0000	0.0000	11.3333	0.7812	0.3619	0.6975	Love to be a film and the best known of the year.	how does love relate to a film?
+prompt	24	0.6667	1.0000	1.0000	0.0000	5.6667	0.7717	1.0000	0.7872	Father will not be whale.	compare a father and a whale

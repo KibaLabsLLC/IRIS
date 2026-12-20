@@ -256,6 +256,7 @@ double baseTemperature(const CognitiveField& f, const Percept& p) {
 // every step.
 Attempt drawAttempt(const std::vector<std::string>& tokens, int V, int unk, int eos,
                     int userTag, int irisTag, const std::vector<int>& promptIds,
+                    const std::vector<int>& answerIds, int openId,
                     const std::vector<double>& staticBias,
                     const std::unordered_set<std::string>& promptSet,
                     const std::unordered_set<std::string>& derivedSet,
@@ -282,12 +283,11 @@ Attempt drawAttempt(const std::vector<std::string>& tokens, int V, int unk, int 
     // When the context ends on the prompt's subject word, that word is the
     // opening of the reply. The decoder continues from it as it does in a
     // corpus sentence, so the reply starts on the prompt and stays fluent.
-    if (!promptIds.empty() && promptIds.front() > irisTag && promptIds.size() == 1) {
-        const int sid = promptIds.front();
-        if (sid >= 0 && sid < V && !tokens[(std::size_t)sid].empty()) {
-            at.words.push_back(tokens[(std::size_t)sid]);
-            used[sid] = 1;
-        }
+    // `openId` is that subject word (-1 when the subject is not in the
+    // vocabulary); relation tokens before it are context, not reply words.
+    if (openId >= 0 && openId < V && !tokens[(std::size_t)openId].empty()) {
+        at.words.push_back(tokens[(std::size_t)openId]);
+        used[openId] = 1;
     }
 
     for (int step = 0; step < maxNew; ++step) {
@@ -329,13 +329,20 @@ Attempt drawAttempt(const std::vector<std::string>& tokens, int V, int unk, int 
             // that the decoder leads, so the sentence stays fluent.
             if (!tagIds.count(id)) {
                 bool isPromptWord = false;
-                for (int pi : promptIds) if (pi == id) { isPromptWord = true; break; }
+                for (int pi : answerIds) if (pi == id) { isPromptWord = true; break; }
                 if (isPromptWord && used.find(id) == used.end())
                     s += step == 0 ? 2.5 : (step == 1 ? 1.2 : (step == 2 ? 0.6 : 0.2));
             }
             if (flow) {
                 auto fl = flow->find(id);
                 if (fl != flow->end()) s += 1.0 * fl->second;
+            }
+            // A definition question ("what is a cat?") reads best when a
+            // linking verb follows the subject; the relation tokens in the
+            // context can pull the decoder away from it, so push it lightly.
+            if (needLink && step == 0 && openId >= 0 && at.words.size() == 1) {
+                static const std::unordered_set<std::string> linkWords = {"is", "are", "was", "were"};
+                if (linkWords.count(t)) s += 2.0;
             }
             auto uit = used.find(id);
             if (uit != used.end() && !glue.count(t)) {
@@ -590,14 +597,48 @@ std::string reply(const std::string& input, const CognitiveField& field,
 
         std::vector<std::string> derived;
         try { derived = web.derive(seeds, 8); } catch (...) {}
+
+        // Depth-3 tree search over derived claims: only for why/how/compare
+        // questions. Each node is a claim (subject relation object); a step
+        // the rule engine cannot prove, or that repeats a word, is pruned.
+        // The chains are added to the derived facts the reply may use.
+        bool treeShape = false;
+        {
+            static const std::unordered_set<std::string> shape = {
+                "why", "how", "compare", "compared", "versus", "vs",
+                "difference", "differ", "cause", "reason"
+            };
+            for (const auto& w : inWords) {
+                if (shape.count(w)) { treeShape = true; break; }
+            }
+        }
+        std::vector<semweb::Claim> treeClaims;
+        std::vector<std::string> treeLines;
+        int treePruned = 0;
+        if (treeShape) {
+            try { treeClaims = web.deriveTree(seeds, 3, 12, &treePruned); } catch (...) {}
+            for (const auto& c : treeClaims)
+                treeLines.push_back(c.path + " (depth " + std::to_string(c.depth) + ")");
+        }
         std::unordered_set<std::string> derivedSet;
         for (const auto& d : derived) {
             for (const auto& w : Model::words(d)) {
                 if (!isWordLike(w) || stop.count(w)) continue;
                 if (w == "hops" || w == "hop" || w == "derived" || w == "rule" ||
-                    w == "part" || w == "kind" || w == "type" || w == "svo") continue;
+                    w == "part" || w == "kind" || w == "type" || w == "svo" ||
+                    w == "depth") continue;
                 derivedSet.insert(w);
                 addEvidence(w, 0.35);
+            }
+        }
+        // Tree claims add the words of deeper chains to the derived set and a
+        // light evidence bump. A word the 2-hop derive step already added
+        // keeps its weight once; deeper claims count a little less.
+        for (const auto& c : treeClaims) {
+            const double w = clampd(0.30 - 0.05 * (double)(c.depth - 1), 0.15, 0.30);
+            for (const auto& wd : Model::words(c.path)) {
+                if (!isWordLike(wd) || stop.count(wd) || wd == "depth") continue;
+                if (derivedSet.insert(wd).second) addEvidence(wd, w);
             }
         }
         for (const auto& a : field.anchors) {
@@ -622,20 +663,93 @@ std::string reply(const std::string& input, const CognitiveField& field,
         const double biasScale = 0.6 + 0.8 * phi;
 
         // ── 3. propose ───────────────────────────────────────────────────
+        // Relation tokens in the context window (K-BERT style): the top solid
+        // triples of the prompt entities are written as words before the
+        // mention, e.g. "kind animal kind pet ... cat". Each relation has a
+        // one-word label the vocabulary knows (is-a -> kind, part-of -> part,
+        // cause -> cause, antonym -> opposite); the two-word "is a" label and
+        // the "of" of "part of" are left out because they read as grammar
+        // and pulled the reply away from the subject (measured: link_second
+        // 0.476 -> 0.667 with "is a", 0.762 with one-word labels). Salience
+        // is how many prompt words touch the same triple; at most 4 triples,
+        // 12 tokens. With no in-vocabulary triple the context is unchanged.
+        std::vector<std::string> relationTokensUsed;
+        std::vector<int> relationIds;
+        {
+            struct RelTok { std::string token, rel, target; int salience = 0, order = 0; };
+            std::vector<RelTok> all;
+            std::unordered_map<std::string, std::size_t> idx;
+            for (const auto& s : seeds) {
+                std::vector<std::string> rts;
+                try { rts = web.relationTokens(s, 3); } catch (...) {}
+                for (const auto& rt : rts) {
+                    const std::size_t colon = rt.find(':');
+                    if (colon == std::string::npos || colon + 1 >= rt.size()) continue;
+                    const auto it = idx.find(rt);
+                    if (it == idx.end()) {
+                        RelTok e;
+                        e.token = rt;
+                        e.rel = rt.substr(0, colon);
+                        e.target = lowerAscii(rt.substr(colon + 1));
+                        e.salience = 1;
+                        e.order = (int)all.size();
+                        idx.emplace(rt, all.size());
+                        all.push_back(e);
+                    } else {
+                        all[it->second].salience += 1;
+                    }
+                }
+            }
+            std::sort(all.begin(), all.end(), [](const RelTok& a, const RelTok& b) {
+                if (a.salience != b.salience) return a.salience > b.salience;
+                return a.order < b.order;
+            });
+            if (all.size() > 4) all.resize(4);
+            for (const auto& e : all) {
+                const int tid = model.idOf(e.target);
+                if (tid == model.unkId()) continue;
+                std::vector<int> triple;
+                auto put = [&](const std::string& w) {
+                    const int id = model.idOf(w);
+                    if (id != model.unkId()) triple.push_back(id);
+                };
+                if (e.rel == "is-a") { put("kind"); }
+                else if (e.rel == "part-of") { put("part"); }
+                else if (e.rel == "cause") { put("cause"); }
+                else if (e.rel == "antonym") { put("opposite"); }
+                else if (e.rel != "svo") continue;
+                triple.push_back(tid);
+                if ((int)(relationIds.size() + triple.size()) > 12) break;
+                relationIds.insert(relationIds.end(), triple.begin(), triple.end());
+                relationTokensUsed.push_back(e.token);
+            }
+        }
+
         // The reply opens on the prompt's subject. The decoder continues from
         // that word, which is how it learned sentences in the corpus. When the
         // subject is not in the vocabulary, the known question words stay as
-        // context and the decoder starts freely.
+        // context and the decoder starts freely. `openId` is the subject word
+        // when it is in the vocabulary; `answerIds` are the prompt words the
+        // reply gets a bonus for naming.
         std::vector<int> promptIds;
+        std::vector<int> answerIds;
+        int openId = -1;
         for (const auto& s : seeds) {
             const int id = model.idOf(s);
-            if (id != model.unkId()) { promptIds.push_back(id); break; }
+            if (id != model.unkId()) { openId = id; break; }
         }
-        if (promptIds.empty()) {
+        if (openId >= 0) {
+            for (int id : relationIds) promptIds.push_back(id);
+            promptIds.push_back(openId);
+            answerIds.push_back(openId);
+        } else {
             promptIds.push_back(model.userTagId());
             for (const auto& w : inWords) {
                 const int id = model.idOf(w);
-                if (id != model.unkId()) promptIds.push_back(id);
+                if (id != model.unkId()) {
+                    promptIds.push_back(id);
+                    answerIds.push_back(id);
+                }
             }
             promptIds.push_back(model.irisTagId());
         }
@@ -681,6 +795,7 @@ std::string reply(const std::string& input, const CognitiveField& field,
             const double T = clampd(T0 + 0.07 * ((double)a - 0.5 * (double)(K - 1)), 0.40, 1.10);
             Attempt at = drawAttempt(tokens, V, model.unkId(), model.eosId(),
                                      model.userTagId(), model.irisTagId(), promptIds,
+                                     answerIds, openId,
                                      staticBias, promptSet, derivedSet, groundedSet, needPrompt,
                                      needLink, T, rng, 16);
             if (at.words.empty()) continue;
@@ -754,14 +869,18 @@ std::string reply(const std::string& input, const CognitiveField& field,
             g_last.last_lp = kept.lpNorm;
             g_last.last_coverage = kept.coverage;
             g_last.last_grounding = kept.grounding;
+            g_last.last_relation_tokens = relationTokensUsed;
+            g_last.last_tree_search = treeShape;
+            g_last.last_tree = treeLines;
             g_last.last_derived = derived;
-            char buf[512];
+            char buf[768];
             std::snprintf(buf, sizeof(buf),
                           "kept the %s attempt of %d (score %.3f: lp %.2f cov %.2f ground %.2f "
-                          "grammar %.2f derived %.2f, %d contradictions); t=%.2f",
+                          "grammar %.2f derived %.2f, %d contradictions); rel %zu tree %zu/%d; t=%.2f",
                           keptAttempt ? "best valid" : "best raw", K, kept.score, kept.lpNorm,
                           kept.coverage, kept.grounding, kept.grammar, kept.derived,
-                          kept.violations, z);
+                          kept.violations, relationTokensUsed.size(), treeLines.size(),
+                          treePruned, z);
             g_last.last_trace = buf;
         }
         return text;
@@ -793,6 +912,9 @@ Stats stats() {
     s.last_lp = g_last.last_lp;
     s.last_coverage = g_last.last_coverage;
     s.last_grounding = g_last.last_grounding;
+    s.last_relation_tokens = g_last.last_relation_tokens;
+    s.last_tree_search = g_last.last_tree_search;
+    s.last_tree = g_last.last_tree;
     s.last_derived = g_last.last_derived;
     s.last_trace = g_last.last_trace;
     return s;

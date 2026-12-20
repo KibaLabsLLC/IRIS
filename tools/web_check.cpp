@@ -139,6 +139,40 @@ int main() {
     Web::get().learn("a lynx is a cat");
     check("learned is-a lynx cat", Web::get().prove("lynx", "is-a", "cat"));
     check("learned 2-hop lynx is-a pet", Web::get().prove("lynx", "is-a", "pet"));
+    // A third hop: tiger is-a lynx is-a cat is-a pet (depth 3 from tiger).
+    Web::get().learn("a tiger is a lynx");
+
+    // Depth-3 tree search over derived claims.
+    {
+        int pruned = 0;
+        auto tree = Web::get().deriveTree({"tiger"}, 3, 12, &pruned);
+        std::cout << "deriveTree(tiger):";
+        bool deep_ok = false, cap_ok = true, conf_ok = true;
+        for (const auto& c : tree) {
+            std::cout << " [" << c.path << " d" << c.depth << " c" << c.confidence << "]";
+            if (c.depth < 1 || c.depth > 3) cap_ok = false;
+            if (c.path == "tiger is-a lynx is-a cat is-a pet" && c.depth == 3) deep_ok = true;
+            if (c.confidence <= 0.0 || c.confidence > 1.0) conf_ok = false;
+        }
+        std::cout << " (pruned " << pruned << ")\n";
+        check("deriveTree tiger reaches depth 3 (tiger is-a lynx is-a cat is-a pet)", deep_ok);
+        check("deriveTree respects depth cap 3", cap_ok);
+        check("deriveTree confidence is in (0, 1]", conf_ok);
+        auto tree1 = Web::get().deriveTree({"tiger"}, 1, 12);
+        bool shallow = !tree1.empty();
+        for (const auto& c : tree1)
+            if (c.depth != 1) shallow = false;
+        check("deriveTree depth 1 has only direct claims", shallow);
+        auto tree2 = Web::get().deriveTree({"computer"}, 3, 12);
+        bool two_hop = false;
+        for (const auto& c : tree2)
+            if (c.path == "computer is-a machine is-a device" && c.depth == 2) two_hop = true;
+        check("deriveTree computer reaches machine -> device", two_hop);
+        auto tree_cap = Web::get().deriveTree({"cat", "dog", "computer", "car"}, 3, 2);
+        check("deriveTree respects maxClaims", tree_cap.size() <= 2);
+        auto tree_unknown = Web::get().deriveTree({"zzzznotaword"}, 3, 12);
+        check("deriveTree unknown word is empty", tree_unknown.empty());
+    }
 
     std::cout << "snapshot(cat): " << Web::get().snapshot("cat") << "\n";
     return 0;

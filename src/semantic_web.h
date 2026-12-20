@@ -34,6 +34,17 @@ struct Triple {
     std::string source;     // "corpus", "pattern", "user", "derived"
 };
 
+// One claim reached by the tree search: a chain of rule steps that starts at
+// a prompt word (the subject) and ends at `object` after `depth` steps.
+struct Claim {
+    std::string subject;    // prompt word the chain starts from
+    std::string relation;   // relation of the last step
+    std::string object;     // word the chain reaches
+    int depth = 1;          // number of rule steps (1..3)
+    double confidence = 0.0;  // weakest edge on the chain
+    std::string path;       // readable chain, e.g. "man is-a money is-a matter"
+};
+
 struct Stats {
     bool built = false;
     std::size_t nodes = 0;
@@ -81,6 +92,16 @@ public:
     // "cat is-a animal (2 hops)". Bounded by maxDerived.
     std::vector<std::string> derive(const std::vector<std::string>& promptWords,
                                     int maxDerived = 8) const;
+
+    // Depth-bounded tree search over derived claims. Every node is a claim
+    // (word, relation, next word) reached from a prompt word. A step is kept
+    // only when the rule engine proves the edge (a solid fact) and the next
+    // word is not already on the path; a rejected step is counted in `pruned`.
+    // Depth is capped at 3 (maxDepth is clamped to 1..3). Strongest chains
+    // first, at most maxClaims claims.
+    std::vector<Claim> deriveTree(const std::vector<std::string>& promptWords,
+                                  int maxDepth = 3, int maxClaims = 12,
+                                  int* pruned = nullptr) const;
 
     // A grounded vector for a context: spread mass mixed with word identity
     // hashes. Unit length, `dim` floats. Deterministic.

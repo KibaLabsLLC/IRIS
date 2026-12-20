@@ -45,6 +45,12 @@ struct Stats {
     double last_lp = 0.0;     // mean decoder confidence over its tokens (0..1)
     double last_coverage = 0.0;  // share of prompt words the reply names
     double last_grounding = 0.0; // share of reply content words the web grounds
+    // Relation tokens written into the decoder context before the subject,
+    // e.g. "is-a:animal"; empty when the prompt has no solid relations.
+    std::vector<std::string> last_relation_tokens;
+    // Claims from the depth-3 tree search (why/how/compare prompts only).
+    bool last_tree_search = false;
+    std::vector<std::string> last_tree;
     std::vector<std::string> last_derived;
     std::string last_trace;   // one line: why the kept attempt was kept
 };
