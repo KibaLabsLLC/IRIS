@@ -261,19 +261,32 @@ runs then reached 328,933 steps and 7.15M tokens — about 14 passes over the
 cross-entropy fell from 5.13 (ppl 169) at 31.5k steps to 4.18 (ppl 65) at 327k
 steps.
 
-**The semantic web.** 28,065 nodes, 29,899 edges and 7,419 triples built from
-the corpus in about one second. Edge types: `next`, `near` (PPMI), `is-a`,
+**The semantic web.** 28,065 nodes, 21,313 edges and 3,060 triples built from
+the corpus in about half a second: 2,769 `near` links, 216 `is-a`, 2 `part-of`,
+40 `antonym` seeds (258 solid facts). Edge types: `next`, `near` (PPMI), `is-a`,
 `part-of`, `cause`, `antonym`, and `svo`. It offers personalised PageRank
 (`spread`), relation tokens (`is-a:animal`), a rule engine (`prove`: symmetry
 for `near`/`antonym`, transitive chains for `is-a`/`part-of`/`cause` up to 3
 hops), `derive` (facts the prompt implies), `contradicts` (negated `is-a` and
 antonym claims), `ground` (a deterministic grounded vector) and vector-symbolic
 binding (`bind`, `bundle`, `unbind`, `encodeTriple` with SUBJ / REL / OBJ
-roles). Pattern extraction is heuristic, so some facts are noise; every triple
-carries a confidence and a source (`corpus` or `user`).
+roles).
+
+Extraction is strict. Facts come only from clear patterns (`X is a Y` when
+both sides are noun-like and the phrase ends there, `X is a kind of Y`,
+`Y such as X`, `X is part of Y`, `X causes Y`, `X leads to Y`, `X is the
+opposite of Y`). The loose `the X of the Y` part-of rule and the `makes` /
+`brings` cause rules are gone. Modifier words (adjectives, nationality words,
+participles, adverbs, numbers) are rejected on both sides. Each first sighting
+gets a pattern confidence of 0.63 to 0.95; every repeat sighting adds 0.05 (up
+to 0.99). Only facts with confidence at least 0.60 are used by `prove`,
+`derive`, `relationTokens`, `lookup`, `snapshot` and the reply loop; `near`
+links are similarity, not facts. Every triple carries a confidence and a
+source (`corpus`, `seed` or `user`).
 
 **One turn.** Prompt words are seeds. Spreading activation, relations of those
 words and derived facts become a bonus map (kept light, so the decoder leads).
+Only solid facts (confidence at least 0.60) reach this map.
 The reply opens on the prompt's subject word, the first seed the vocabulary
 knows, and the decoder continues from that word the way it continues a corpus
 sentence. It draws 3 to 6 attempts of up to 16 more tokens each, with the

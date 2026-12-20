@@ -12,9 +12,15 @@ substrate modules (`consciousness_*`, `metacognition_module`, `memory_system`,
 All eight steps of the plan are in the tree now. `src/palm.{h,cpp}` is the
 decoder (3 layers, d_model 96, 4 heads, d_ff 384, context 64, 4,096-word
 vocabulary, 835,968 parameters, AdamW, checkpoint `model/palm.bin`).
-`src/semantic_web.{h,cpp}` is the typed web: 28,065 nodes, 29,899 edges and
-7,419 triples, with personalised PageRank, a rule engine (`prove`, `derive`,
-`contradicts`), grounded vectors and SUBJ/REL/OBJ vector binding.
+`src/semantic_web.{h,cpp}` is the typed web: 28,065 nodes, 21,313 edges and
+3,060 triples (258 solid facts beside the `near` links), with personalised
+PageRank, a rule engine (`prove`, `derive`, `contradicts`), grounded vectors
+and SUBJ/REL/OBJ vector binding. Relation extraction is strict: the loose
+`the X of the Y` part-of rule and the `makes` / `brings` cause rules were
+removed, modifier words (adjectives, participles, adverbs, numbers) are
+rejected, repeats raise confidence by 0.05, and only facts with confidence at
+least 0.60 reach `prove`, `derive`, `relationTokens`, `lookup` and the reply
+loop.
 `src/palm_bridge.{h,cpp}` is the cycle: spread and derived facts bias the
 decoder logits, K = 3 to 6 attempts are drawn, the grammar gate and the rule
 engine verify them, and the best one is kept. The substrate enters through

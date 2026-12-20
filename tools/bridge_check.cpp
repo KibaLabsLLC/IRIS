@@ -23,6 +23,18 @@ int main(int argc, char** argv) {
     } catch (...) {}
     auto ws = iris::semweb::Web::get().stats();
     std::fprintf(stderr, "web: %zu nodes, %zu edges, %zu triples\n", ws.nodes, ws.edges, ws.triples);
+    {
+        // The loose "the X of the Y" rule used to give "work part-of ...".
+        bool clean = true;
+        for (const auto& rt : iris::semweb::Web::get().relationTokens("work", 8))
+            if (rt.rfind("part-of:", 0) == 0) clean = false;
+        const auto derivedWork = iris::semweb::Web::get().derive({"work"}, 8);
+        for (const auto& d : derivedWork)
+            if (d.find("part-of") != std::string::npos) clean = false;
+        std::fprintf(stderr, "web facts for 'work' clean: %s (%zu derived, %zu tokens)\n",
+                     clean ? "yes" : "no", derivedWork.size(),
+                     iris::semweb::Web::get().relationTokens("work", 8).size());
+    }
 
     bool loaded = iris::palm::Model::get().load("model/palm.bin");
     std::fprintf(stderr, "model loaded: %d\n", (int)loaded);

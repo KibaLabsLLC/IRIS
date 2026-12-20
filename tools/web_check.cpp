@@ -1,6 +1,7 @@
 // web_check.cpp — a small check of the semantic web and its rules
 #include "semantic_web.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <iostream>
@@ -16,7 +17,12 @@ int main() {
         {"a", "dog", "is", "a", "pet"},
         {"an", "animal", "such", "as", "a", "cat"},
         {"the", "tail", "is", "part", "of", "a", "cat"},
-        {"the", "wheel", "of", "a", "car"},
+        {"the", "wheel", "is", "part", "of", "a", "car"},
+        // Noise that the strict patterns must not turn into facts:
+        {"the", "work", "of", "the", "government"},
+        {"the", "film", "is", "an", "upcoming", "american", "film"},
+        {"the", "whale", "is", "a", "delegated", "spouter"},
+        {"the", "ship", "brings", "the", "captain"},
         {"rain", "causes", "flood"},
         {"fire", "makes", "smoke"},
         {"cats", "are", "animals"},
@@ -60,6 +66,22 @@ int main() {
     check("antonym symmetry", Web::get().prove("peace", "antonym", "war"));
     check("rain causes flood", Web::get().prove("rain", "cause", "flood"));
     check("no false is-a", !Web::get().prove("cat", "is-a", "car"));
+    // Tightened extraction: no loose "the X of the Y", no adjective or
+    // participle objects, and no "brings" cause facts.
+    check("no part-of from 'the X of the Y'",
+          !Web::get().prove("work", "part-of", "government"));
+    check("no is-a from adjective", !Web::get().prove("film", "is-a", "upcoming") &&
+                                       !Web::get().prove("film", "is-a", "american"));
+    check("no is-a from participle", !Web::get().prove("whale", "is-a", "delegated"));
+    check("no cause from 'brings'", !Web::get().prove("ship", "cause", "captain"));
+    check("no cause from 'makes'", !Web::get().prove("fire", "cause", "smoke"));
+    auto film_facts = Web::get().lookup("film", 20);
+    bool film_noise = false;
+    for (const auto& t : film_facts)
+        if (t.relation == "is-a" && (t.object == "upcoming" || t.object == "american" ||
+                                      t.object == "delegated"))
+            film_noise = true;
+    check("lookup hides weak or modifier facts", !film_noise);
 
     auto sp = Web::get().spread({"cat"}, 3, 6);
     std::cout << "spread(cat):";
@@ -73,8 +95,18 @@ int main() {
 
     auto der = Web::get().derive({"cat"}, 6);
     std::cout << "derive(cat):";
-    for (const auto& d : der) std::cout << " [" << d << "]";
+    bool der_ok = true;
+    for (const auto& d : der) {
+        std::cout << " [" << d << "]";
+        if (d.find("work") != std::string::npos || d.find("cornelius") != std::string::npos)
+            der_ok = false;
+    }
     std::cout << "\n";
+    check("derive keeps only solid facts", der_ok && !der.empty());
+    auto rel_work = Web::get().relationTokens("work", 6);
+    check("relationTokens(work) has no part-of",
+          std::none_of(rel_work.begin(), rel_work.end(),
+                       [](const std::string& r) { return r.rfind("part-of:", 0) == 0; }));
 
     int v = 0;
     check("contradiction cat is not an animal",

@@ -75,7 +75,8 @@ bool isStop(const std::string& w) {
         "during", "without", "within", "up", "down", "out", "off", "again",
         "once", "really", "quite", "too", "both", "each", "few", "several",
         "every", "either", "neither", "another", "thing", "things", "something",
-        "anything", "nothing", "everything"};
+        "anything", "nothing", "everything", "until", "almost", "always", "alway",
+        "around", "upon", "toward", "towards"};
     return stop.count(w) != 0;
 }
 
@@ -95,6 +96,65 @@ bool usable(const std::string& w) {
     for (unsigned char c : w)
         if (!std::isalnum(c) && c != '\'') return false;
     return true;
+}
+
+// A relation fact (is-a, part-of, cause, antonym, svo) must reach this
+// confidence before proofs, derived facts, relation tokens or the API use it.
+// "near" and "next" are distributional links, not claims, and stay below it.
+constexpr double FACT_FLOOR = 0.60;
+
+bool isFactRelation(const std::string& r) { return r != "near" && r != "next"; }
+
+bool solid(const std::string& r, double conf) {
+    return !isFactRelation(r) || conf >= FACT_FLOOR;
+}
+
+// Words that usually stand in front of a noun ("an american actor", "an
+// upcoming film") or are adverbs and participles. "X is a Y" drops them: they
+// are not kinds of Y, and they made triples like "whale is-a delegated".
+bool isModifier(const std::string& raw) {
+    const std::string w = stem(raw);
+    static const std::unordered_set<std::string> stop = {
+        "upcoming", "american", "new", "old", "first", "last", "great", "good",
+        "bad", "best", "worst", "other", "same", "own", "only", "very", "more",
+        "most", "many", "much", "few", "little", "big", "small", "large", "long",
+        "short", "high", "low", "real", "true", "false", "full", "empty", "free",
+        "open", "closed", "dead", "alive", "young", "able", "unable", "sure",
+        "certain", "possible", "impossible", "likely", "unlikely", "main", "major",
+        "minor", "early", "late", "modern", "recent", "current", "former", "future",
+        "next", "previous", "white", "black", "red", "blue", "green", "dark",
+        "light", "hard", "easy", "strong", "weak", "rich", "poor", "happy", "sad",
+        "common", "general", "public", "private", "local", "national",
+        "international", "original", "special", "single", "whole", "up", "down",
+        "noisy", "scientific", "delegated", "spouting", "anomalous", "mammiferous",
+        "far", "near", "multiple", "greatest", "active", "annual", "metropolitan",
+        "formidable", "bicameral", "different", "queer", "bare", "pale", "brazen",
+        "brief", "broad", "broken", "ultra", "conservative", "critical", "native",
+        "western", "eastern", "northern", "southern", "african", "asian", "european",
+        "british", "english", "french", "german", "italian", "spanish", "chinese",
+        "japanese", "korean", "mexican", "irish", "scottish", "swedish", "norwegian",
+        "danish", "dutch", "greek", "roman", "russian", "indian", "israeli",
+        "lebanese", "nigerian", "serbian", "chilean", "canadian", "australian",
+        "austrian", "two", "three", "four", "five", "six", "seven", "eight",
+        "nine", "ten"
+    };
+    if (stop.count(w)) return true;
+    bool digits = !w.empty();
+    for (unsigned char c : w) if (!std::isdigit(c)) { digits = false; break; }
+    if (digits) return true;
+    const auto ends = [&](const char* suf) {
+        const std::size_t n = std::char_traits<char>::length(suf);
+        return w.size() > n && w.compare(w.size() - n, n, suf) == 0;
+    };
+    if (w.size() >= 5 && ends("ly")) return true;    // quickly, only, early
+    if (w.size() >= 5 && ends("ed")) return true;     // delegated, released
+    if (w.size() >= 6 && ends("ing")) return true;    // spouting, upcoming
+    if (w.size() >= 6 && ends("ical")) return true;   // critical, physical
+    if (w.size() >= 5 && ends("ous")) return true;    // anomalous, mammiferous
+    if (w.size() >= 5 && ends("ish")) return true;    // childish
+    if (w.size() >= 5 && ends("ful")) return true;    // powerful
+    if (w.size() >= 5 && ends("less")) return true;   // helpless
+    return false;
 }
 
 std::uint64_t fnv1a(const std::string& s) {
@@ -186,7 +246,9 @@ public:
     // Explicit semantic triples.
     std::vector<Triple> triples;
     std::set<std::string> triple_keys;
-    std::map<std::string, std::vector<int>> mention;  // word -> triple indices
+    std::unordered_map<std::string, int> triple_index;    // key -> triple index
+    std::unordered_map<std::string, int> triple_support;  // key -> extra sightings
+    std::map<std::string, std::vector<int>> mention;      // word -> triple indices
     std::map<std::pair<std::string, std::string>, std::map<std::string, double>> out_rel;
     std::map<std::pair<std::string, std::string>, std::map<std::string, double>> in_rel;
 
@@ -206,23 +268,31 @@ public:
                    double conf, const std::string& src) {
         if (s.empty() || o.empty() || s == o) return;
         const std::string k = key(s, r, o);
-        if (triple_keys.count(k)) {
-            // Raise the confidence of a seen triple, never duplicate it.
-            auto it = mention.find(s);
-            if (it != mention.end()) {
-                for (int idx : it->second) {
-                    Triple& t = triples[(std::size_t)idx];
-                    if (t.relation == r && t.object == o && conf > t.confidence) {
-                        t.confidence = conf;
-                        if (src == "user") t.source = "user";
-                    }
-                }
+        auto ki = triple_index.find(k);
+        if (ki != triple_index.end()) {
+            // A seen fact keeps one entry. Each new sighting raises its
+            // confidence a little; "user" stays the source when the user said it.
+            Triple& t = triples[(std::size_t)ki->second];
+            if (src == "user") t.source = "user";
+            double nc = std::max(t.confidence, conf);
+            if (isFactRelation(r)) {
+                const int extra = ++triple_support[k];
+                nc = std::min(0.99, nc + 0.05 * (double)extra);
+            }
+            if (nc > t.confidence) {
+                t.confidence = nc;
+                double& f = out_rel[{s, r}][o];
+                if (nc > f) f = nc;
+                double& b = in_rel[{o, r}][s];
+                if (nc > b) b = nc;
             }
             return;
         }
         if (triples.size() >= 250000) return;
         triple_keys.insert(k);
         const int idx = (int)triples.size();
+        triple_index.emplace(k, idx);
+        triple_support.emplace(k, 0);
         triples.push_back(Triple{s, r, o, conf, src});
         mention[s].push_back(idx);
         mention[o].push_back(idx);
@@ -230,43 +300,79 @@ public:
         if (conf > f) f = conf;
         double& b = in_rel[{o, r}][s];
         if (conf > b) b = conf;
-        // Triples take part in spreading as weak undirected links.
-        addEdge(s, o, 0.6 * conf);
-        addEdge(o, s, 0.6 * conf);
+        // Solid facts and near links take part in spreading as weak undirected
+        // links; weak pattern noise stays out of the graph.
+        if (solid(r, conf)) {
+            addEdge(s, o, 0.6 * conf);
+            addEdge(o, s, 0.6 * conf);
+        }
     }
 
     // Extract pattern triples from one word sequence (no punctuation).
+    //
+    // Only clear patterns produce facts, and both sides must be usable
+    // noun-like words: modifiers ("american", "upcoming", participles) are
+    // rejected. A first sighting gets the pattern confidence; each repeat
+    // sighting raises it in addTriple. Facts below FACT_FLOOR never reach
+    // proofs, derived facts or the reply loop.
     void extractPatterns(const std::vector<std::string>& w, const std::string& src) {
         const std::size_t n = w.size();
         if (n < 3) return;
-        const double base = (src == "user") ? 0.8 : 0.6;
+        const double base = (src == "user") ? 0.90 : 0.70;
+        auto nounish = [](const std::string& s) { return usable(s) && !isModifier(s); };
+        auto article = [](const std::string& t) { return t == "a" || t == "an" || t == "the"; };
+        // A word that closes a noun phrase: a verb, auxiliary, conjunction or
+        // preposition. Nouns such as "thing" are not here, so "a braver thing"
+        // does not turn "braver" into a kind.
+        auto phraseEnd = [](const std::string& t) {
+            static const std::unordered_set<std::string> ends = {
+                "is", "are", "was", "were", "be", "been", "being", "am", "has", "have",
+                "had", "do", "does", "did", "can", "could", "will", "would", "shall",
+                "should", "may", "might", "must", "and", "or", "but", "that", "which",
+                "who", "whom", "whose", "when", "where", "while", "if", "then", "than",
+                "because", "as", "in", "on", "at", "for", "with", "by", "from", "to",
+                "of", "about", "into", "over", "after", "before", "between", "through",
+                "during", "without", "within", "upon", "up", "down", "out", "off", "not",
+                "no", "so", "very", "also", "just", "only", "such", "same", "other",
+                "more", "most", "too", "quite"
+            };
+            return ends.count(t) != 0;
+        };
 
         // "X is a Y", "X is an Y"
         for (std::size_t i = 1; i + 2 < n; ++i) {
             if (w[i] == "is" || w[i] == "are" || w[i] == "was" || w[i] == "were") {
                 if (w[i + 1] == "a" || w[i + 1] == "an") {
+                    // "an american actor" is an adjective in front of a noun:
+                    // when another content word follows, this is not "X is-a
+                    // american". Only a phrase that ends (or meets a verb or
+                    // function word) gives a kind.
+                    const bool phraseEnds = i + 3 >= n || phraseEnd(w[i + 3]) || isModifier(w[i + 3]);
                     const std::string s = stem(w[i - 1]);
                     const std::string o = stem(w[i + 2]);
-                    if (usable(s) && usable(o) && s != o)
+                    if (phraseEnds && nounish(s) && nounish(o) && s != o)
                         addTriple(s, "is-a", o, base, src);
-                } else if (w[i] == "are" && usable(w[i - 1]) && usable(w[i + 1]) &&
+                } else if (w[i] == "are" && nounish(w[i - 1]) && nounish(w[i + 1]) &&
                            w[i - 1].size() > 3 && w[i - 1].back() == 's' &&
                            w[i + 1].size() > 3 && w[i + 1].back() == 's') {
+                    // "cats are animals": both sides plural.
                     const std::string s = stem(w[i - 1]);
                     const std::string o = stem(w[i + 1]);
                     if (usable(s) && usable(o) && s != o)
-                        addTriple(s, "is-a", o, base * 0.7, src);
+                        addTriple(s, "is-a", o, base * 0.9, src);
                 }
             }
         }
 
-        // "Y such as X"
+        // "Y such as (a/an) X"
         for (std::size_t i = 1; i + 2 < n; ++i) {
             if (w[i] == "such" && w[i + 1] == "as") {
+                std::size_t xi = i + 2;
+                if (article(w[xi]) && xi + 1 < n) ++xi;
                 const std::string o = stem(w[i - 1]);
-                const std::string s = stem(w[i + 2]);
-                if (usable(s) && usable(o) && s != o)
-                    addTriple(s, "is-a", o, base * 0.8, src);
+                const std::string s = stem(w[xi]);
+                if (nounish(s) && nounish(o) && s != o)
+                    addTriple(s, "is-a", o, base * 0.9, src);
             }
         }
 
@@ -282,61 +388,45 @@ public:
                         s = stem(w[i - 2]);
                     }
                 }
-                if (usable(s) && usable(o) && s != o)
-                    addTriple(s, "is-a", o, base, src);
+                if (nounish(s) && nounish(o) && s != o)
+                    addTriple(s, "is-a", o, base + 0.10, src);
             }
         }
 
-        // part-of: "the X of the Y", "X is part of Y", "X is a part of Y"
-        for (std::size_t i = 1; i + 1 < n; ++i) {
+        // part-of: only the explicit "X is (a) part of Y". The loose "the X of
+        // the Y" rule produced thousands of wrong facts ("work part-of
+        // cornelius") and is gone.
+        for (std::size_t i = 1; i + 2 < n; ++i) {
             if (w[i] == "part" && w[i + 1] == "of") {
                 std::string s;
                 if (i >= 2 && w[i - 1] == "is") s = stem(w[i - 2]);
-                else if (i >= 3 && w[i - 1] == "a" && w[i - 2] == "is") s = stem(w[i - 3]);
-                if (!s.empty() && i + 2 < n) {
-                    std::size_t oi = i + 2;
-                    if ((w[oi] == "a" || w[oi] == "an" || w[oi] == "the") && oi + 1 < n) ++oi;
-                    const std::string o = stem(w[oi]);
-                    if (usable(s) && usable(o) && s != o)
-                        addTriple(s, "part-of", o, base + 0.1, src);
-                }
-            }
-            if (w[i] == "of" && i >= 2 && (w[i - 2] == "the" || w[i - 2] == "a" || w[i - 2] == "an")) {
-                const std::string s = stem(w[i - 1]);
-                std::string o;
-                if (w[i + 1] == "the" || w[i + 1] == "a" || w[i + 1] == "an") {
-                    if (i + 2 < n) o = stem(w[i + 2]);
-                } else {
-                    o = stem(w[i + 1]);
-                }
-                if (usable(s) && usable(o) && s != o)
-                    addTriple(s, "part-of", o, base * 0.7, src);
+                else if (i >= 3 && (w[i - 1] == "a" || w[i - 1] == "an") && w[i - 2] == "is")
+                    s = stem(w[i - 3]);
+                if (s.empty()) continue;
+                std::size_t oi = i + 2;
+                if ((w[oi] == "a" || w[oi] == "an" || w[oi] == "the") && oi + 1 < n) ++oi;
+                const std::string o = stem(w[oi]);
+                if (nounish(s) && nounish(o) && s != o)
+                    addTriple(s, "part-of", o, base + 0.15, src);
             }
         }
 
-        // cause: "X causes Y", "X makes Y", "X leads to Y"
+        // cause: only "X causes Y" and "X leads to Y". "makes", "brings" and
+        // the noun "cause" matched phrases like "makes haste" and "final
+        // cause" and are gone.
         for (std::size_t i = 0; i + 2 < n; ++i) {
-            if (!usable(w[i])) continue;
-            if (w[i + 1] == "causes" || w[i + 1] == "cause" || w[i + 1] == "makes" ||
-                w[i + 1] == "make") {
+            if (!nounish(w[i])) continue;
+            if (w[i + 1] == "causes") {
                 const std::string s = stem(w[i]);
                 const std::string o = stem(w[i + 2]);
-                if (usable(s) && usable(o) && s != o)
-                    addTriple(s, "cause", o, base * 0.8, src);
+                if (nounish(s) && nounish(o) && s != o)
+                    addTriple(s, "cause", o, base * 0.9, src);
             }
             if (w[i + 1] == "leads" && w[i + 2] == "to" && i + 3 < n) {
                 const std::string s = stem(w[i]);
                 const std::string o = stem(w[i + 3]);
-                if (usable(s) && usable(o) && s != o)
-                    addTriple(s, "cause", o, base * 0.7, src);
-            }
-            if (w[i + 1] == "brings" || w[i + 1] == "bring") {
-                if (i + 2 < n) {
-                    const std::string s = stem(w[i]);
-                    const std::string o = stem(w[i + 2]);
-                    if (usable(s) && usable(o) && s != o)
-                        addTriple(s, "cause", o, base * 0.5, src);
-                }
+                if (nounish(s) && nounish(o) && s != o)
+                    addTriple(s, "cause", o, base * 0.9, src);
             }
         }
 
@@ -345,9 +435,11 @@ public:
             if (w[i] == "opposite" && w[i + 1] == "of" && w[i - 1] == "the" &&
                 (w[i - 2] == "is" || w[i - 2] == "are")) {
                 const std::string s = stem(w[i - 3]);
-                const std::string o = stem(w[i + 2]);
-                if (usable(s) && usable(o) && s != o)
-                    addTriple(s, "antonym", o, base + 0.15, src);
+                std::size_t xi = i + 2;
+                if (article(w[xi]) && xi + 1 < n) ++xi;
+                const std::string o = stem(w[xi]);
+                if (nounish(s) && nounish(o) && s != o)
+                    addTriple(s, "antonym", o, base + 0.20, src);
             }
         }
     }
@@ -403,7 +495,9 @@ public:
 
     bool directLocked(const std::string& a, const std::string& r, const std::string& b) const {
         auto it = out_rel.find({a, r});
-        return it != out_rel.end() && it->second.count(b) != 0;
+        if (it == out_rel.end()) return false;
+        auto jt = it->second.find(b);
+        return jt != it->second.end() && solid(r, jt->second);
     }
 
     bool proveLocked(const std::string& a, const std::string& r, const std::string& b,
@@ -432,6 +526,7 @@ public:
                 auto it = out_rel.find({nd.w, r});
                 if (it == out_rel.end()) continue;
                 for (const auto& kv : it->second) {
+                    if (!solid(r, kv.second)) continue;
                     const std::string& to = kv.first;
                     if (visited.count(to)) continue;
                     std::vector<std::string> path = nd.path;
@@ -523,6 +618,7 @@ public:
                 });
                 int taken = 0;
                 for (const auto& kv : objs) {
+                    if (!solid(rel, kv.second)) continue;
                     if ((int)out.size() >= maxDerived) return out;
                     std::string line = s + " " + rel + " " + kv.first;
                     if (seen.insert(line).second) out.push_back(line);
@@ -531,6 +627,7 @@ public:
                     if (it2 != out_rel.end()) {
                         int t2 = 0;
                         for (const auto& k2 : it2->second) {
+                            if (!solid(rel, k2.second)) continue;
                             if ((int)out.size() >= maxDerived) return out;
                             if (k2.first == s) continue;
                             std::string line2 =
@@ -572,9 +669,11 @@ public:
         std::map<std::string, std::vector<std::string>> byrel;
         for (int idx : it->second) {
             const Triple& t = triples[(std::size_t)idx];
+            if (!solid(t.relation, t.confidence)) continue;
             if (t.subject == w) byrel[t.relation].push_back(t.object);
             else byrel[t.relation].push_back("~" + t.subject);
         }
+        if (byrel.empty()) return {};
         static const char* order[] = {"is-a", "part-of", "cause", "antonym", "svo", "near"};
         std::ostringstream o;
         o << w;
@@ -754,9 +853,13 @@ void Web::build(const std::vector<std::vector<std::string>>& sentences,
     if (log) {
         std::size_t edges = 0;
         for (const auto& kv : d.adj) edges += kv.second.size();
+        std::size_t solid_facts = 0;
+        for (const auto& t : d.triples)
+            if (isFactRelation(t.relation) && t.confidence >= FACT_FLOOR) ++solid_facts;
         std::ostringstream o;
         o << "semantic web: " << d.names.size() << " words, " << edges << " links, "
-          << d.triples.size() << " triples in " << ms << " ms";
+          << d.triples.size() << " triples (" << solid_facts << " solid facts) in " << ms
+          << " ms";
         log(o.str());
     }
 }
@@ -812,6 +915,7 @@ std::vector<std::string> Web::relationTokens(const std::string& word, int maxTok
             return a.first < b.first;
         });
         for (const auto& kv : objs) {
+            if (!solid(rel, kv.second)) continue;
             if ((int)out.size() >= maxTokens) return out;
             out.push_back(std::string(rel) + ":" + kv.first);
         }
@@ -830,7 +934,9 @@ std::vector<Triple> Web::lookup(const std::string& word, int max) const {
     std::set<int> seen;
     for (int idx : it->second) {
         if (!seen.insert(idx).second) continue;
-        out.push_back(d.triples[(std::size_t)idx]);
+        const Triple& t = d.triples[(std::size_t)idx];
+        if (!solid(t.relation, t.confidence)) continue;
+        out.push_back(t);
     }
     std::sort(out.begin(), out.end(), [](const Triple& a, const Triple& b) {
         auto ra = rank.find(a.relation), rb = rank.find(b.relation);
