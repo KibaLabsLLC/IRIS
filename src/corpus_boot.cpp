@@ -20,11 +20,13 @@ namespace {
 
 const char* const BOOK_PATH = "corpus/book.txt";
 const char* const MODERN_PATH = "corpus/modern.txt";
+const char* const SIMPLE_PATH = "corpus/simple_wiki.txt";
 const char* const BOOK_URL =
     "https://www.gutenberg.org/files/2701/2701-0.txt";
-// More books, more voices: an American novel, a detective story, a horror
-// story, a comedy of manners and a children's book. The brain learns how
-// English is used across them, not only how one author wrote.
+// More sources, more voices. The five novels first, then books chosen for the
+// emotions, science and everyday dialogue; see docs/corpus_sources.md for the
+// licenses. The brain learns how English is used across them, not only how
+// one author wrote.
 struct ExtraBook {
     const char* path;
     const char* id;
@@ -36,6 +38,21 @@ const ExtraBook EXTRA_BOOKS[] = {
     {"corpus/frankenstein.txt", "84", "frankenstein"},
     {"corpus/pride.txt", "1342", "pride"},
     {"corpus/alice.txt", "11", "alice"},
+    // Added sources (Project Gutenberg, public domain in the US):
+    // Darwin on the emotions and on evolution, two children's novels, a
+    // detective adventure, a ghost story, a secret-garden story, a Klondike
+    // story, science fiction and a drawing-room comedy full of dialogue.
+    {"corpus/darwin_emotions.txt", "1227", "darwin_emotions"},
+    {"corpus/darwin_origin.txt", "1228", "darwin_origin"},
+    {"corpus/tom_sawyer.txt", "74", "tom_sawyer"},
+    {"corpus/treasure_island.txt", "120", "treasure_island"},
+    {"corpus/wizard_oz.txt", "55", "wizard_oz"},
+    {"corpus/christmas_carol.txt", "46", "christmas_carol"},
+    {"corpus/secret_garden.txt", "17396", "secret_garden"},
+    {"corpus/call_of_the_wild.txt", "215", "call_of_the_wild"},
+    {"corpus/war_of_the_worlds.txt", "36", "war_of_the_worlds"},
+    {"corpus/earnest.txt", "844", "earnest"},
+    {"corpus/huckleberry_finn.txt", "76", "huckleberry_finn"},
 };
 
 // Old forms read wrong in a reply about today.
@@ -53,7 +70,8 @@ bool junk(const std::string& s) {
     static const char* const bad[] = {
         "gutenberg", "transcriber", "etext", "proofread", "wikipedia",
         "retrieved", "archived", "isbn", "doi", "may refer to",
-        "can refer to", "this article", "see also", "external links"
+        "can refer to", "might mean", "may mean", "disambiguation",
+        "this article", "see also", "external links"
     };
     for (const char* b : bad)
         if (s.find(b) != std::string::npos) return true;
@@ -154,13 +172,21 @@ std::vector<std::vector<std::string>> trainingSentences(
         if (std::system(cmd.c_str()) != 0 && log)
             log("corpus: the modern text did not download, using the built-in text");
     }
+    if (!exists(SIMPLE_PATH)) {
+        if (log) log("corpus: downloading the Simple English Wikipedia text");
+        const std::string cmd =
+            std::string("python3 tools/fetch_simple_wiki.py ") + SIMPLE_PATH +
+            " --limit 400 >/dev/null 2>&1";
+        if (std::system(cmd.c_str()) != 0 && log)
+            log("corpus: the Simple English text did not download");
+    }
     for (const ExtraBook& b : EXTRA_BOOKS) {
         if (exists(b.path)) continue;
         if (log) log(std::string("corpus: downloading ") + b.name);
         const std::string cmd =
             std::string("curl -fsSL --max-time 120 -o ") + b.path + " '" +
-            "https://www.gutenberg.org/files/" + b.id + "/" + b.id +
-            "-0.txt' >/dev/null 2>&1";
+            "https://www.gutenberg.org/cache/epub/" + b.id + "/pg" + b.id +
+            ".txt' >/dev/null 2>&1";
         std::system(cmd.c_str());
     }
 
@@ -168,22 +194,27 @@ std::vector<std::vector<std::string>> trainingSentences(
     std::set<std::string> seen;
     std::size_t tokens = 0;
 
-    // The modern text comes first, so its words lead the counts, then the
-    // books. A text with no header (the modern one) passes through unchanged.
-    std::string modern = readAll(MODERN_PATH);
-    if (!modern.empty())
-        addText(modern, out, tokens, max_tokens, seen);
-    for (const char* path : {BOOK_PATH}) {
-        std::string text = readAll(path);
-        stripBookHeader(text);
-        if (!text.empty() && tokens < max_tokens)
-            addText(text, out, tokens, max_tokens, seen);
-    }
+    // Each source logs how much of it entered the training text. The modern
+    // text comes first, so its words lead the counts; Simple English follows
+    // for plain sentences; then the books.
+    auto addSource = [&](const std::string& name, const std::string& raw,
+                         bool gutenbergHeader) {
+        std::string text = raw;
+        if (gutenbergHeader) stripBookHeader(text);
+        if (text.empty()) return;
+        const std::size_t beforeS = out.size();
+        const std::size_t beforeT = tokens;
+        if (tokens < max_tokens) addText(text, out, tokens, max_tokens, seen);
+        if (log)
+            log("corpus: " + name + " — " + std::to_string(out.size() - beforeS) +
+                " sentences, " + std::to_string(tokens - beforeT) + " words");
+    };
+    addSource("modern wikipedia", readAll(MODERN_PATH), false);
+    addSource("simple english wikipedia", readAll(SIMPLE_PATH), false);
+    addSource("moby-dick", readAll(BOOK_PATH), true);
     for (const ExtraBook& b : EXTRA_BOOKS) {
         if (tokens >= max_tokens) break;
-        std::string text = readAll(b.path);
-        stripBookHeader(text);
-        if (!text.empty()) addText(text, out, tokens, max_tokens, seen);
+        addSource(b.name, readAll(b.path), true);
     }
 
     if (out.empty()) {

@@ -15,7 +15,7 @@
 int main(int argc, char** argv) {
     auto t0 = std::chrono::steady_clock::now();
     auto sentences = iris::corpus::trainingSentences(
-        [](const std::string&) {}, 500000);
+        [](const std::string&) {});
     std::fprintf(stderr, "sentences: %zu (%.1fs)\n", sentences.size(),
                  std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
 

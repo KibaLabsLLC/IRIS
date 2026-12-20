@@ -130,9 +130,10 @@ scaling — set values explicitly if we want the paper's block.
 ## 2. What to copy for a CPU-only C++ model
 
 A few MB of text cannot support a billion parameters. With the corpus already
-downloaded (`corpus/`: the modern Wikipedia text, Moby-Dick, The Great Gatsby,
-The Hound of the Baskervilles, Frankenstein, Pride and Prejudice, Alice in
-Wonderland — about a dozen MB) a realistic target is **1–5 million parameters**.
+downloaded (`corpus/`: modern Wikipedia intros, Simple English Wikipedia
+intros, Moby-Dick and sixteen more public-domain Gutenberg books — see
+[`corpus_sources.md`](corpus_sources.md) — about 1.32M words) a realistic target
+is **1–5 million parameters**.
 That still buys real next-token grammar and fluent short sentences, far beyond
 the current trigram + RNN-brain path.
 

@@ -257,7 +257,7 @@ The learning rate falls with the total step count
 checkpoint every 30 s. Measured on this machine (native build, about 65
 steps/s): the first 150 s gave 8,552 steps and loss 5.69; the long training
 runs then reached 328,933 steps and 7.15M tokens — about 14 passes over the
-500k-token corpus. On 300 fixed corpus sentences (5,409 tokens), the mean
+[then 500k-token](docs/corpus_sources.md) corpus. On 300 fixed corpus sentences (5,409 tokens), the mean
 cross-entropy fell from 5.13 (ppl 169) at 31.5k steps to 4.18 (ppl 65) at 327k
 steps.
 
@@ -272,7 +272,8 @@ over derived claims: each node is a claim, a step the rule engine cannot prove
 or that repeats a word is pruned, depth capped at 3), `contradicts` (negated
 `is-a` and antonym claims), `ground` (a deterministic grounded vector) and
 vector-symbolic binding (`bind`, `bundle`, `unbind`, `encodeTriple` with
-SUBJ / REL / OBJ roles).
+SUBJ / REL / OBJ roles). With the expanded corpus (65,401 sentences,
+1,320,207 words) the web has 38,039 nodes, 43,649 edges and 8,009 triples.
 
 Extraction is strict. Facts come only from clear patterns (`X is a Y` when
 both sides are noun-like and the phrase ends there, `X is a kind of Y`,
@@ -431,9 +432,10 @@ no transformer in the reply path.
   its parent and to the three nearest nodes, and it trains on the recent text
   before it is used. The graph stops at 256 nodes.
 - **Deep training at boot.** The texts are downloaded once into `corpus/`:
-  the modern text, *Moby-Dick*, *The Great Gatsby*, *The Hound of the
-  Baskervilles*, *Frankenstein*, *Pride and Prejudice* and *Alice in
-  Wonderland*. They are read as long sentences, up to 500,000 words. The graph
+  the modern Wikipedia intros, Simple English Wikipedia intros, *Moby-Dick*
+  and sixteen more public-domain Gutenberg books, including Darwin's *The
+  Expression of the Emotions in Man and Animals* and *On the Origin of
+  Species*. They are read as long sentences, up to 1,350,000 words. The graph
   runs each sentence word by word, carries its state forward and trains every
   position against the word that follows. Six epochs, up to 260,000 positions
   each, with a ceiling of 95 seconds. On this machine that is 1.45 million
@@ -447,9 +449,12 @@ no transformer in the reply path.
   certainty set the gain of every node before a reply. The same field sets
   the weight the brain has in the word choice.
 
-`tools/fetch_modern_corpus.py` downloads the modern text. The download only
-runs when `corpus/` is empty; a boot without a network reads the built-in
-corpora instead.
+`tools/fetch_modern_corpus.py` and `tools/fetch_simple_wiki.py` download the
+two Wikipedia texts; `src/corpus_boot.cpp` downloads the Gutenberg books. A
+download only runs when its file is missing; a boot without a network reads
+the built-in corpora instead. The sources, their licences and the candidates
+that were researched and held back are listed in
+[`docs/corpus_sources.md`](docs/corpus_sources.md).
 
 ### The self web
 
@@ -696,7 +701,7 @@ src/
   palm_bridge.{h,cpp}     the cognitive cycle: web, decoder, substrate, verification
   headspace.{h,cpp}       the 3D Perlin-noise world: terrain, token homes, interactions
   headspace_ui.h          the web page: chat and the WebGL headspace view
-  corpus_boot.*           downloads both corpora and reads them as sentences
+  corpus_boot.*           downloads the corpora and reads them as sentences
   boot_animation.*        the ASCII I.R.I.S aperture at startup
   memory_system.*         episodic memory
   goal_planning.*         goals from valence

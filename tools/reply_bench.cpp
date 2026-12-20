@@ -364,7 +364,7 @@ int main(int argc, char** argv) {
     }
 
     // The same corpus, web, field and percept as tools/bridge_check.cpp.
-    auto sentences = iris::corpus::trainingSentences([](const std::string&) {}, 500000);
+    auto sentences = iris::corpus::trainingSentences([](const std::string&) {});
     try {
         iris::semweb::Web::get().build(sentences, [](const std::string&) {});
     } catch (...) {}
