@@ -305,7 +305,7 @@ kept. The chains are reported in `/api/chat` (`tree`) and their new words,
 deeper claims weighted less, join the derived facts.
 The reply opens on the prompt's subject word, the first seed the vocabulary
 knows, and the decoder continues from that word the way it continues a corpus
-sentence. It draws 3 to 6 attempts of up to 12 more tokens each, with the logits biased by: web evidence (modest, scaled by `phi`), a bonus for unused prompt words (strongest at the start), a small bonus for words that follow the last word in the web (flow), a penalty for repeated content words, the coherence guard described below, and the workspace anchors and open goal from the substrate. For a definition question the linking verbs get a push of 3.0 logits right after the subject and a higher score weight (0.08). Curiosity, arousal and certainty set the temperature; the substrate
+sentence. It draws 3 to 6 attempts of up to 12 more tokens each, with the logits biased by: web evidence (modest, scaled by `phi`), a bonus for unused prompt words (strongest at the start), a small flow bonus (0.6) for words that follow the last word in the web through a link of weight at least 0.25, a penalty for repeated content words, the coherence guard described below, and the workspace anchors and open goal from the substrate. For a definition question the linking verbs get a push of 4.0 logits right after the subject and a higher score weight (0.08). Curiosity, arousal and certainty set the temperature; the substrate
 sets the number of attempts. A reply is valid when it names a prompt word,
 passes the grammar gate (at least one verb, no doubled determiners, no content
 word three times) and the rule-engine contradiction check; for a definition
@@ -313,10 +313,10 @@ question (`what is ...`) the second word must be a linking verb (`Cat is ...`). 
 
 **Coherence.** The research on local coherence says that a text holds together when its entities form a connected chain (the entity grid and entity-graph models; Barzilay & Lapata 2008, Guinaudeau & Strube 2013, `Cohere` 2016) and that knowledge-graph text planning enforces coherence by keeping each sentence on a subgraph of related entities (CETP, SIGIR 2021; Structure-aware KG-to-text, EMNLP 2023). Decoding papers add that tiny models drift because their token distribution alone is a poor sentence objective, and that an explicit constraint at each step (a plausibility or repetition constraint; contrastive decoding, ACL 2023; distributional constraints, ACL 2018) fixes the drift. I.R.I.S embodies this in four places:
 
-- **Coherence metric.** For every attempt the loop walks the content words (glue words, punctuation and relation labels are skipped). The first content word counts when it is in the topic (prompt, derived facts or web evidence with weight at least 0.35); every later content word counts when it is in the topic or follows the anchored content word before it through a web link (`neighbours`, any relation). The share that passes is `coherence` (`palm.coherence` in `/api/chat`).
-- **Drift guard at each step.** While drawing, a content word that joins neither the topic nor an anchored last content word loses 2.2 logits. The penalty was tuned by measurement: 1.0 gave coherence 0.440 and link_second 0.952, 1.4 gave 0.448/0.929, 1.8 gave 0.499/0.929, 2.2 gave 0.568/0.952, and 2.6 gave 0.657 but link_second fell to 0.857 and lp to 0.720.
+- **Coherence metric.** For every attempt the loop walks the content words (glue words, punctuation and relation labels are skipped). The first content word counts when it is in the topic (prompt, derived facts, or web evidence in the grounded set: weight at least 0.45, at most the 12 strongest words); every later content word counts when it is in the topic or follows the anchored content word before it through a web link (`neighbours`, any relation). The share that passes is `coherence` (`palm.coherence` in `/api/chat`). To keep a larger corpus from flooding the loop, evidence uses only spread mass ≥ 0.03 (scaled 0.6), neighbours of weight ≥ 0.25 (scaled 0.30), relation-token targets (0.20), derived words (0.25) and tree claims (0.22 at depth 1, −0.04 per hop), summed per word before the threshold.
+- **Drift guard at each step.** While drawing, a content word that joins neither the topic nor an anchored last content word loses 3.0 logits (2.2 before the corpus grew). The penalty was tuned by measurement: 1.0 gave coherence 0.440 and link_second 0.952, 1.4 gave 0.448/0.929, 1.8 gave 0.499/0.929, 2.2 gave 0.568/0.952, and 2.6 gave 0.657 but link_second fell to 0.857 and lp to 0.720. With the tightened evidence and the retrained decoder, 3.0 gave coherence 0.807, link_second 1.000, lp 0.733 and quality 0.817.
 - **One clause, then stop.** Attempts are capped at 12 new tokens, the score subtracts 0.015 per word past 12, and coherence has weight 0.09 in the score.
-- **Grounded plans and grammar.** A definition question also tries the planned `X is a/an Y.` sentence from a solid `is-a` fact; `trace` reports `plan claim` and `(kept)`. The grammar gate rejects a clipped ending after a determiner, and the definition push is 3.0 logits.
+- **Grounded plans and grammar.** A definition question also tries the planned `X is a/an Y.` sentence from a solid `is-a` fact; `trace` reports `plan claim` and `(kept)`. The grammar gate rejects a clipped ending after a determiner, and the definition push is 4.0 logits.
 
 Measured before and after the coherence change on the same model (352,486-step snapshot, 24 prompts, 3 runs each):
 
@@ -348,9 +348,25 @@ Q: compare a father and a whale  A: Father is a whale or a man of that is not so
 
 The replies now read as English clauses and use the prompt's words. They are
 still not true answers: the corpus has no question-answer pairs, the model has
-835,968 parameters, and 4096-word vocabulary words such as `computer` stay
-out of vocabulary. The background trainer keeps going, and every save is a
-better model.
+835,968 parameters, and many corpus words still fall outside the 4096-word
+table. The background trainer keeps going, and every save is a better model.
+
+**Retraining on the expanded corpus.** When the corpus grew from 500k to
+1.33M words, 869 new words entered the top-4096 table (the old table's unknown
+rate on the new corpus was 13.17%; the new table's is 10.91%).
+`tools/vocab_remap.cpp` rebuilds the table from the boot sentences, keeps the
+trained rows of the 3,227 shared words and all hidden layers, and starts each
+new word row from the trained rows of the words it keeps company with in the
+corpus, scaled to the mean row norm (5.51). `tools/palm_retrain.cpp` then
+trains on the corpus for a time budget and keeps `<unk>` tokens in the
+sentences as `palm.cpp` does. On the remapped file, 37,479 steps at learning
+rate 0.0012 in 600 s (62.5 steps/s) brought the sampled loss to 4.70; a
+200-sentence check (4,120 tokens) reads 4.57 NLL on sentences without unknown
+words and 5.24 on sentences that hold one. The saved decoder has 567,183
+steps, loss 4.747 and 4,096 words. Build the two tools like `reply_bench` and
+run `/tmp/vocab_remap --in model/palm.bin --out /tmp/palm_remap.bin`, then
+`/tmp/palm_retrain --model /tmp/palm_remap.bin --out model/palm.bin --seconds
+600 --lr 0.0012`.
 
 **Measuring replies.** `tools/reply_prompts.txt` holds 24 fixed test prompts
 and `tools/reply_bench.cpp` answers each one 3 times with fixed seeds, a fixed
@@ -369,7 +385,7 @@ score. Because the seed is fixed, the same model gives the same numbers.
 /tmp/reply_bench --compare tools/reply_bench_baseline.txt
 ```
 
-The baseline now in `tools/reply_bench_baseline.txt` (recorded with the coherence loop on the 352,486-step snapshot) is: coverage 0.926, valid 1.000, subject_first 0.958, link_second 0.952, length 11.38, lp 0.730, grounding 0.465, coherence 0.568, quality 0.780. `--compare` prints the delta for each mean and lists every prompt whose coverage, validity, linking verb, coherence or quality changed. A baseline file without a `coherence` column still compares the older metrics and prints `n/a` for coherence. `--model FILE` and `--runs N` are also supported. Stop the app (or point `--model` at a fixed copy) before comparing loop changes: the background trainer changes `model/palm.bin`, and the comparison notes when the step count differs.
+The baseline now in `tools/reply_bench_baseline.txt` (recorded on the retrained decoder, 567,183 steps, new 4,096-word table, with the tightened evidence) is: coverage 0.965, valid 1.000, subject_first 0.986, link_second 1.000, length 11.79, lp 0.733, grounding 0.493, coherence 0.807, quality 0.817. The previous baseline, on the 352,486-step snapshot with the old table and the 500k corpus, was coverage 0.926, valid 1.000, subject_first 0.958, link_second 0.952, length 11.38, lp 0.730, grounding 0.465, coherence 0.568, quality 0.780. The expanded corpus with that old snapshot gave coverage 0.935, link_second 0.976, lp 0.724, grounding 0.454, coherence 0.552, quality 0.777; the retrain and the tighter evidence together give the new row. `--compare` prints the delta for each mean and lists every prompt whose coverage, validity, linking verb, coherence or quality changed. A baseline file without a `coherence` column still compares the older metrics and prints `n/a` for coherence. `--model FILE` and `--runs N` are also supported. Stop the app (or point `--model` at a fixed copy) before comparing loop changes: the background trainer changes `model/palm.bin`, and the comparison notes when the step count differs.
 
 Measured before and after the relation-token / tree-search change, on the same
 model (352,486 steps), 24 prompts, 3 runs each:
@@ -392,7 +408,7 @@ quality 0.749. The tree search changed only the `compare a father and a whale`
 prompt on this set (quality 0.720 → 0.787): it reached the depth-3 chain
 `father is-a man is-a money is-a matter`, which the 2-hop `derive` misses.
 
-Tools: `tools/palm_check.cpp` (decoder self-test), `tools/web_check.cpp` (32 web and rule checks), `tools/bridge_check.cpp` (offline reply check), `tools/reply_bench.cpp` (fixed-prompt reply benchmark), `tools/headspace_check.cpp` (Perlin world, grounding, interactions and trail).
+Tools: `tools/palm_check.cpp` (decoder self-test), `tools/vocab_remap.cpp` (rebuilds the decoder word table on a new corpus), `tools/palm_retrain.cpp` (continues decoder training for a time budget), `tools/web_check.cpp` (32 web and rule checks), `tools/bridge_check.cpp` (offline reply check), `tools/reply_bench.cpp` (fixed-prompt reply benchmark), `tools/headspace_check.cpp` (Perlin world, grounding, interactions and trail).
 
 ---
 

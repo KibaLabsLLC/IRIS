@@ -2,29 +2,29 @@
 # meta: model, steps, loss, vocab, prompts, runs
 # mean: coverage valid subject_first link_second link_prompts length lp grounding quality coherence
 # prompt: index coverage valid subject_first link_second length lp grounding quality reply0 prompt coherence
-meta	model=/tmp/bench_model.bin	steps=352486	loss=4.7867	vocab=4096	prompts=24	runs=3
-mean	coverage=0.9259	valid=1.0000	subject_first=0.9583	link_second=0.9524	link_prompts=14	length=11.3750	lp=0.7301	grounding=0.4648	quality=0.7796	coherence=0.5683
-prompt	1	1.0000	1.0000	1.0000	1.0000	12.0000	0.6896	0.5278	0.7994	Cat are the most of the world and the are in a year.	what is a cat?	0.527778
-prompt	2	1.0000	1.0000	1.0000	0.6667	11.3333	0.7650	0.1865	0.7323	Dog is an american television series of the year in the united states.	what is a dog?	0.214286
-prompt	3	0.0000	1.0000	0.0000	1.0000	10.6667	0.8066	0.0000	0.5004	What is the best of a man in the part.	what is a computer?	0
-prompt	4	1.0000	1.0000	1.0000	1.0000	10.3333	0.7487	0.3056	0.7793	Machine is the only part of the whale.	what is a machine?	0.333333
-prompt	5	1.0000	1.0000	1.0000	1.0000	11.3333	0.6585	0.3056	0.7468	Ocean are in a kind of the sea which is to be.	what is the ocean?	0.388889
-prompt	6	1.0000	1.0000	1.0000	0.0000	10.3333	0.6716	0.5111	0.7424	Ocean and the old man who is a very kind.	tell me about the ocean	0.527778
-prompt	7	1.0000	1.0000	1.0000	0.0000	11.6667	0.7134	0.6111	0.7946	Sky and are not so in the sea of the blue.	why is the sky blue?	1
-prompt	8	1.0000	1.0000	1.0000	0.0000	11.6667	0.6901	0.5556	0.7407	Internet and with the work of the whale on the pequod was.	how does the internet work?	0.722222
-prompt	9	1.0000	1.0000	1.0000	1.0000	10.6667	0.7473	0.5556	0.8846	Whale is a very kind of this fish.	what is a whale?	0.777778
-prompt	10	1.0000	1.0000	1.0000	1.0000	10.3333	0.7023	0.6667	0.8653	Man is to be so for in the matter with his will I.	what is a man?	0.722222
-prompt	11	1.0000	1.0000	1.0000	1.0000	11.6667	0.7521	0.1778	0.8079	House is a man of the most influential people in the world.	what is a house?	0.6
-prompt	12	1.0000	1.0000	1.0000	0.6667	10.6667	0.7077	0.1976	0.7346	Work is the best known for his performances and and the action.	what is work?	0.397619
-prompt	13	1.0000	1.0000	1.0000	1.0000	12.3333	0.7410	0.2444	0.7939	Film is a part of the united kingdom and the series.	what is a film?	0.3
-prompt	14	1.0000	1.0000	1.0000	1.0000	10.3333	0.8428	0.1889	0.7850	Music was a nomination for the academy award for best actress.	what is music?	0.188889
-prompt	15	1.0000	1.0000	1.0000	1.0000	10.3333	0.7461	0.4000	0.8389	Love is the film by john baker and the best.	what is love?	0.5
-prompt	16	1.0000	1.0000	1.0000	1.0000	12.6667	0.6730	0.3056	0.7495	Time was I was a little and the man who could not be.	what is time?	0.361111
-prompt	17	1.0000	1.0000	1.0000	0.0000	12.0000	0.6475	0.5000	0.7606	Ships are the two of their sail and were the ship.	how do ships sail?	0.75
-prompt	18	1.0000	1.0000	1.0000	1.0000	12.3333	0.7784	0.2444	0.7845	Country is a part of the town for the first time.	what is a country?	0.416667
-prompt	19	1.0000	1.0000	1.0000	0.0000	12.0000	0.7878	0.3167	0.7748	City is the most influential for the first of the were.	tell me about a city	0.333333
-prompt	20	0.8889	1.0000	1.0000	0.0000	12.0000	0.6599	0.7167	0.7344	People who will be the two read of the books are.	why do people read books?	0.8
-prompt	21	1.0000	1.0000	1.0000	0.0000	10.0000	0.8115	1.0000	0.9055	Man you are not so money for it is of a matter.	why does a man want money?	1
-prompt	22	1.0000	1.0000	1.0000	0.0000	11.6667	0.6907	1.0000	0.8818	Father will not love your money is a man of the matter.	why does a father love money?	1
-prompt	23	0.6667	1.0000	1.0000	0.0000	12.6667	0.7509	0.6389	0.7473	Love to you and the film for which he is not a very.	how does love relate to a film?	0.777778
-prompt	24	0.6667	1.0000	1.0000	0.0000	12.0000	0.7405	1.0000	0.8267	Father is a whale or a man of that is not so than.	compare a father and a whale	1
+meta	model=model/palm.bin	steps=567183	loss=4.7467	vocab=4096	prompts=24	runs=3
+mean	coverage=0.9653	valid=1.0000	subject_first=0.9861	link_second=1.0000	link_prompts=14	length=11.7917	lp=0.7329	grounding=0.4926	quality=0.8172	coherence=0.8067
+prompt	1	1.0000	1.0000	1.0000	1.0000	12.6667	0.7495	0.2333	0.7751	Cat is the same as a type of your own and I can.	what is a cat?	0.444444
+prompt	2	1.0000	1.0000	1.0000	1.0000	11.6667	0.7383	0.2611	0.8294	Dog was a black smoke and the king of his head.	what is a dog?	0.866667
+prompt	3	1.0000	1.0000	1.0000	1.0000	12.0000	0.7098	0.4667	0.8329	Computer is a part of the machine and so I can be.	what is a computer?	0.722222
+prompt	4	1.0000	1.0000	1.0000	1.0000	12.6667	0.6793	0.3056	0.7793	Machine were the cause of a type of an there is a part.	what is a machine?	0.666667
+prompt	5	1.0000	1.0000	1.0000	1.0000	11.6667	0.6778	0.2333	0.7843	Ocean is a from the indian and a team of the national film.	what is the ocean?	0.833333
+prompt	6	1.0000	1.0000	1.0000	0.0000	11.3333	0.7370	0.3444	0.7801	Ocean is a part of an or by the opposite.	tell me about the ocean	0.833333
+prompt	7	1.0000	1.0000	1.0000	0.0000	11.0000	0.7346	0.4667	0.7759	Sky and the blue eyes of the water is a part.	why is the sky blue?	0.916667
+prompt	8	1.0000	1.0000	1.0000	0.0000	11.6667	0.7742	0.5000	0.8287	Internet is a type of work in the film and the first part.	how does the internet work?	0.722222
+prompt	9	1.0000	1.0000	1.0000	1.0000	12.3333	0.7766	0.6667	0.9104	Whale is a group of the place in the fish and that can.	what is a whale?	0.916667
+prompt	10	1.0000	1.0000	1.0000	1.0000	12.6667	0.7876	0.8889	0.9474	Man was a matter of it and the fact that he would be.	what is a man?	1
+prompt	11	1.0000	1.0000	1.0000	1.0000	12.3333	0.7698	0.2167	0.8203	House is a part of the kind of a type of it is.	what is a house?	0.611111
+prompt	12	1.0000	1.0000	1.0000	1.0000	12.6667	0.7414	0.3889	0.8125	Work is a part of the will or not be a different.	what is work?	0.666667
+prompt	13	1.0000	1.0000	1.0000	1.0000	12.6667	0.8555	0.1778	0.8691	Film is a type of the drama series as an american actress.	what is a film?	0.866667
+prompt	14	1.0000	1.0000	1.0000	1.0000	11.0000	0.7192	0.5833	0.8836	Music is not a type of art to be a form.	what is music?	0.777778
+prompt	15	1.0000	1.0000	1.0000	1.0000	12.0000	0.7918	0.4333	0.8854	Love is the most of the film of a drama series and was.	what is love?	0.933333
+prompt	16	1.0000	1.0000	1.0000	1.0000	11.3333	0.6712	0.3889	0.7872	Time was the cause of the will and be a type.	what is time?	0.666667
+prompt	17	0.8333	1.0000	1.0000	0.0000	10.6667	0.6075	0.5000	0.6762	Ships in the sea are the same that we may be their sail.	how do ships sail?	0.805556
+prompt	18	1.0000	1.0000	1.0000	1.0000	11.3333	0.8027	0.3056	0.8187	Country is the most of the same as it is to be.	what is a country?	0.611111
+prompt	19	1.0000	1.0000	1.0000	0.0000	12.3333	0.7416	0.6944	0.8581	City is a place of your business and you may be.	tell me about a city	1
+prompt	20	0.6667	1.0000	1.0000	0.0000	11.6667	0.7309	0.5333	0.7283	People are in the most part of the books or a book.	why do people read books?	0.75
+prompt	21	1.0000	1.0000	1.0000	0.0000	11.0000	0.7326	0.8667	0.8514	Man I money is the matter of it to be a small part.	why does a man want money?	1
+prompt	22	1.0000	1.0000	0.6667	0.0000	11.0000	0.6479	0.8778	0.8383	Father was not the love of his money and he could be.	why does a father love money?	1
+prompt	23	0.6667	1.0000	1.0000	0.0000	12.0000	0.7114	0.7333	0.7340	Love me the film is a type of your own and so.	how does love relate to a film?	0.75
+prompt	24	1.0000	1.0000	1.0000	0.0000	11.3333	0.7018	0.7556	0.8066	Compare the whale is in the father's man who can be.	compare a father and a whale	1

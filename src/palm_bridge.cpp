@@ -56,7 +56,7 @@ double g_boot_seconds = 0.0;
 
 // Coherence guard: logit penalty for a content word that joins neither the
 // topic nor the anchored content word before it.
-constexpr double kCoherencePenalty = 2.2;
+constexpr double kCoherencePenalty = 3.0;
 
 // Joins the trainer on shutdown, before the globals above are destroyed.
 struct JoinOnExit {
@@ -504,6 +504,8 @@ Attempt drawAttempt(const std::vector<std::string>& tokens, int V, int unk, int 
                 std::unordered_map<int, double> m;
                 try {
                     for (const auto& nb : Web::get().neighbours(lastWord, 24)) {
+                        // Weak corpus followers stay out of the fluency bonus.
+                        if (nb.second < 0.25) continue;
                         const int nid = Model::get().idOf(nb.first);
                         if (nid > 0) m[nid] = nb.second;
                     }
@@ -534,14 +536,14 @@ Attempt drawAttempt(const std::vector<std::string>& tokens, int V, int unk, int 
             }
             if (flow) {
                 auto fl = flow->find(id);
-                if (fl != flow->end()) s += 1.0 * fl->second;
+                if (fl != flow->end()) s += 0.6 * fl->second;
             }
             // A definition question ("what is a cat?") reads best when a
             // linking verb follows the subject; the relation tokens in the
             // context can pull the decoder away from it, so push it lightly.
             if (needLink && step == 0 && openId >= 0 && at.words.size() == 1) {
                 static const std::unordered_set<std::string> linkWords = {"is", "are", "was", "were"};
-                if (linkWords.count(t)) s += 3.0;
+                if (linkWords.count(t)) s += 4.0;
             }
             // Coherence guard: content words stay on the topic or follow the
             // anchored content word before them.
@@ -736,12 +738,21 @@ std::string reply(const std::string& input, const CognitiveField& field,
             promptSet.insert(s);
             addEvidence(s, 1.0);
         }
+        // Only the stronger part of the corpus evidence reaches the reply:
+        // tiny spread mass, weak neighbours and long tail fact targets are
+        // dropped so the topic set stays tight as the corpus grows.
         std::vector<std::pair<std::string, double>> spread;
         try { spread = web.spread(seeds, 3, 24); } catch (...) {}
-        for (const auto& [w, mass] : spread) addEvidence(w, clamp01(mass) * 1.0);
+        for (const auto& [w, mass] : spread) {
+            if (mass < 0.03) continue;
+            addEvidence(w, clamp01(mass) * 0.6);
+        }
         for (const auto& s : seeds) {
             try {
-                for (const auto& n : web.neighbours(s, 4)) addEvidence(n.first, n.second * 0.4);
+                for (const auto& n : web.neighbours(s, 4)) {
+                    if (n.second < 0.25) continue;
+                    addEvidence(n.first, n.second * 0.30);
+                }
             } catch (...) {}
         }
         for (const auto& s : seeds) {
@@ -749,7 +760,7 @@ std::string reply(const std::string& input, const CognitiveField& field,
                 for (const auto& rt : web.relationTokens(s, 4)) {
                     const std::size_t colon = rt.find(':');
                     if (colon != std::string::npos && colon + 1 < rt.size())
-                        addEvidence(lowerAscii(rt.substr(colon + 1)), 0.3);
+                        addEvidence(lowerAscii(rt.substr(colon + 1)), 0.20);
                 }
             } catch (...) {}
         }
@@ -787,14 +798,14 @@ std::string reply(const std::string& input, const CognitiveField& field,
                     w == "part" || w == "kind" || w == "type" || w == "svo" ||
                     w == "depth") continue;
                 derivedSet.insert(w);
-                addEvidence(w, 0.35);
+                addEvidence(w, 0.25);
             }
         }
         // Tree claims add the words of deeper chains to the derived set and a
         // light evidence bump. A word the 2-hop derive step already added
         // keeps its weight once; deeper claims count a little less.
         for (const auto& c : treeClaims) {
-            const double w = clampd(0.30 - 0.05 * (double)(c.depth - 1), 0.15, 0.30);
+            const double w = clampd(0.22 - 0.04 * (double)(c.depth - 1), 0.10, 0.22);
             for (const auto& wd : Model::words(c.path)) {
                 if (!isWordLike(wd) || stop.count(wd) || wd == "depth") continue;
                 if (derivedSet.insert(wd).second) addEvidence(wd, w);
@@ -817,9 +828,19 @@ std::string reply(const std::string& input, const CognitiveField& field,
         } catch (...) {}
         // Words the web has tied to the prompt strongly enough to count as
         // grounded: the reply uses them to stay on topic.
+        // Grounded topic words: the strongest few pieces of evidence, so a
+        // large corpus cannot flood the reply loop with weak associations.
         std::unordered_set<std::string> groundedSet;
-        for (const auto& [w, v] : evidence) {
-            if (v >= 0.35 && w.size() > 1) groundedSet.insert(w);
+        {
+            std::vector<std::pair<std::string, double>> strong;
+            for (const auto& [w, v] : evidence)
+                if (v >= 0.45 && w.size() > 1) strong.emplace_back(w, v);
+            std::sort(strong.begin(), strong.end(), [](const auto& a, const auto& b) {
+                if (a.second != b.second) return a.second > b.second;
+                return a.first < b.first;
+            });
+            if (strong.size() > 12) strong.resize(12);
+            for (const auto& [w, v] : strong) groundedSet.insert(w);
         }
         // An open goal pulls the words that answer the prompt.
         if (field.goal > 0.0) {
