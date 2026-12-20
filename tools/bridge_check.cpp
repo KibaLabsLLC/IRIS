@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "corpus_boot.h"
+#include "headspace.h"
 #include "iris_language.h"
 #include "palm.h"
 #include "palm_bridge.h"
@@ -68,10 +69,18 @@ int main(int argc, char** argv) {
     for (const auto& q : prompts) {
         std::string r = iris::palmbridge::reply(q, f, p);
         auto st = iris::palmbridge::stats();
-        std::printf("Q: %s\nA: %s\n   q=%.3f attempts=%d violations=%d derived=%zu rel=%zu tree=%zu%s | %s\n",
-                    q.c_str(), r.c_str(), st.last_quality, st.last_attempts, st.last_violations,
-                    st.last_derived.size(), st.last_relation_tokens.size(), st.last_tree.size(),
+        std::printf("Q: %s\nA: %s\n   q=%.3f coh=%.2f attempts=%d violations=%d derived=%zu rel=%zu "
+                    "tree=%zu grounded=%zu%s | %s\n",
+                    q.c_str(), r.c_str(), st.last_quality, st.last_coherence, st.last_attempts,
+                    st.last_violations, st.last_derived.size(), st.last_relation_tokens.size(),
+                    st.last_tree.size(), st.last_grounded.size(),
                     st.last_tree_search ? " (search)" : "", st.last_trace.c_str());
+        if (!st.last_grounded.empty()) {
+            std::printf("   world:");
+            for (const auto& g : st.last_grounded)
+                std::printf(" %s@(%.1f,%.1f,%.1f h%.1f)", g.word.c_str(), g.x, g.y, g.z, g.ground);
+            std::printf("\n");
+        }
         if (!st.last_relation_tokens.empty() || !st.last_tree.empty()) {
             std::printf("   rel:");
             for (const auto& t : st.last_relation_tokens) std::printf(" %s", t.c_str());

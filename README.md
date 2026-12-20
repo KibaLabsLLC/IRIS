@@ -304,38 +304,45 @@ kept. The chains are reported in `/api/chat` (`tree`) and their new words,
 deeper claims weighted less, join the derived facts.
 The reply opens on the prompt's subject word, the first seed the vocabulary
 knows, and the decoder continues from that word the way it continues a corpus
-sentence. It draws 3 to 6 attempts of up to 16 more tokens each, with the
-logits biased by: web evidence (modest, scaled by `phi`), a bonus for unused
-prompt words (strongest at the start), a small bonus for words that follow the
-last word in the web (flow), a penalty for repeated content words, and the
-workspace anchors and open goal from the substrate. For a definition question
-the linking verbs get a push right after the subject and a higher score
-weight. Curiosity, arousal and certainty set the temperature; the substrate
+sentence. It draws 3 to 6 attempts of up to 12 more tokens each, with the logits biased by: web evidence (modest, scaled by `phi`), a bonus for unused prompt words (strongest at the start), a small bonus for words that follow the last word in the web (flow), a penalty for repeated content words, the coherence guard described below, and the workspace anchors and open goal from the substrate. For a definition question the linking verbs get a push of 3.0 logits right after the subject and a higher score weight (0.08). Curiosity, arousal and certainty set the temperature; the substrate
 sets the number of attempts. A reply is valid when it names a prompt word,
 passes the grammar gate (at least one verb, no doubled determiners, no content
 word three times) and the rule-engine contradiction check; for a definition
-question (`what is ...`) the second word must be a linking verb (`Cat is ...`). The best-scoring attempt is
-kept: decoder confidence leads, then prompt coverage, web grounding, sentence
-shape, a linking verb after the subject and derived facts. Clean-up joins
-clipped endings (`it s` → `it's`), writes `i` as `I`, fixes `a` to `an` before
-a vowel sound, and drops hanging glue words at the end. If the subject word is
-not in the vocabulary, the decoder starts freely from the known question
-words. The reply effect flows back through `cognition::commit` as before.
+question (`what is ...`) the second word must be a linking verb (`Cat is ...`). The best-scoring attempt is kept: decoder confidence leads (0.36), then prompt coverage (0.21), web grounding (0.13), sentence shape (0.13), coherence (0.09), derived facts (0.05), a linking verb after the subject (0.08) and opening on the subject (0.03); each word past 12 costs 0.015, and each contradiction costs 0.40. For a definition question the loop also builds a planned sentence from a solid `is-a` claim (`Whale is a fish.`), teacher-forces its confidence under the decoder and scores it with the same function, so it is kept only when it wins. A clipped ending (`s`, `t`, `d`) never follows a determiner and never passes the gate, so `the's` cannot appear. Clean-up joins clipped endings (`it s` → `it's`), writes `i` as `I`, fixes `a` to `an` before a vowel sound, and drops hanging glue words at the end. If the subject word is not in the vocabulary, the decoder starts freely from the known question words. The reply effect flows back through `cognition::commit` as before.
 
-**Substrate.** The global workspace supplies anchors, the goal pulls its
-words, `phi` sets the strength of the whole bias, qualia closes the
-temperature, and the rule engine is the verifier. `GET /api/chat` now also
-returns `"palm": {vocab, params, loss, steps, attempts, quality, valid, lp,
-coverage, grounding, violations, web_nodes, web_edges, web_triples, derived,
-relation_tokens, tree_search, tree, trace}`.
+**Coherence.** The research on local coherence says that a text holds together when its entities form a connected chain (the entity grid and entity-graph models; Barzilay & Lapata 2008, Guinaudeau & Strube 2013, `Cohere` 2016) and that knowledge-graph text planning enforces coherence by keeping each sentence on a subgraph of related entities (CETP, SIGIR 2021; Structure-aware KG-to-text, EMNLP 2023). Decoding papers add that tiny models drift because their token distribution alone is a poor sentence objective, and that an explicit constraint at each step (a plausibility or repetition constraint; contrastive decoding, ACL 2023; distributional constraints, ACL 2018) fixes the drift. I.R.I.S embodies this in four places:
+
+- **Coherence metric.** For every attempt the loop walks the content words (glue words, punctuation and relation labels are skipped). The first content word counts when it is in the topic (prompt, derived facts or web evidence with weight at least 0.35); every later content word counts when it is in the topic or follows the anchored content word before it through a web link (`neighbours`, any relation). The share that passes is `coherence` (`palm.coherence` in `/api/chat`).
+- **Drift guard at each step.** While drawing, a content word that joins neither the topic nor an anchored last content word loses 2.2 logits. The penalty was tuned by measurement: 1.0 gave coherence 0.440 and link_second 0.952, 1.4 gave 0.448/0.929, 1.8 gave 0.499/0.929, 2.2 gave 0.568/0.952, and 2.6 gave 0.657 but link_second fell to 0.857 and lp to 0.720.
+- **One clause, then stop.** Attempts are capped at 12 new tokens, the score subtracts 0.015 per word past 12, and coherence has weight 0.09 in the score.
+- **Grounded plans and grammar.** A definition question also tries the planned `X is a/an Y.` sentence from a solid `is-a` fact; `trace` reports `plan claim` and `(kept)`. The grammar gate rejects a clipped ending after a determiner, and the definition push is 3.0 logits.
+
+Measured before and after the coherence change on the same model (352,486-step snapshot, 24 prompts, 3 runs each):
+
+| metric | before | after | delta |
+|---|---|---|---|
+| coverage | 0.882 | 0.926 | +0.044 |
+| valid | 1.000 | 1.000 | +0.000 |
+| subject_first | 0.958 | 0.958 | +0.000 |
+| link_second | 0.762 | 0.952 | +0.190 |
+| length | 10.15 | 11.38 | +1.22 |
+| lp | 0.735 | 0.730 | -0.004 |
+| grounding | 0.311 | 0.465 | +0.154 |
+| coherence | 0.314 | 0.568 | +0.254 |
+| quality | 0.747 | 0.780 | +0.032 |
+
+The score formula changed in the same step (coherence and the length penalty are now terms of it), so `quality` before and after is not a like-for-like number; the other rows are direct measurements. Replies went from "Whale is a very serious one that is not the most interesting part of the world." to "Whale is a very kind of this fish." and from "Man is a very serious one of the most interesting people." to "Man is to be so for in the matter with his will I."
+
+**Substrate.** The global workspace supplies anchors, the goal pulls its words, `phi` sets the strength of the whole bias, qualia closes the temperature, and the rule engine is the verifier. `POST /api/chat` now also returns `"palm": {vocab, params, loss, steps, attempts, quality, valid, lp, coverage, grounding, coherence, violations, web_nodes, web_edges, web_triples, derived, relation_tokens, tree_search, tree, trace}` and `"headspace": {...}` with the grounded tokens.
 
 Examples from `/api/chat` with the trained model (eval loss 4.18):
 
 ```
-Q: what is a dog?                A: Dog born may is an american actor and singer.
-Q: tell me about the ocean       A: Ocean the whale's head is a great sperm it is not very much for him.
-Q: how does the internet work?   A: Internet work in the film stars a leading actor and singer.
-Q: why is the sky blue?          A: Sky and I am not very much acquainted with mr.
+Q: what is a whale?              A: Whale is a very kind of this fish.
+Q: what is a dog?                A: Dog is an american television series of the year in the united states.
+Q: how does the internet work?   A: Internet and with the work of the whale on the pequod was.
+Q: why does a man want money?    A: Man you are not so money for it is of a matter.
+Q: compare a father and a whale  A: Father is a whale or a man of that is not so than.
 ```
 
 The replies now read as English clauses and use the prompt's words. They are
@@ -361,13 +368,7 @@ score. Because the seed is fixed, the same model gives the same numbers.
 /tmp/reply_bench --compare tools/reply_bench_baseline.txt
 ```
 
-The baseline at 352,486 steps is: coverage 0.882, valid 1.000, subject_first
-0.958, link_second 0.762, length 10.15, lp 0.734, grounding 0.311, quality
-0.747. `--compare` prints the delta for each mean and lists every prompt whose
-coverage, validity, linking verb or quality changed. `--model FILE` and
-`--runs N` are also supported. Stop the app (or point `--model` at a fixed
-copy) before comparing loop changes: the background trainer changes
-`model/palm.bin`, and the comparison notes when the step count differs.
+The baseline now in `tools/reply_bench_baseline.txt` (recorded with the coherence loop on the 352,486-step snapshot) is: coverage 0.926, valid 1.000, subject_first 0.958, link_second 0.952, length 11.38, lp 0.730, grounding 0.465, coherence 0.568, quality 0.780. `--compare` prints the delta for each mean and lists every prompt whose coverage, validity, linking verb, coherence or quality changed. A baseline file without a `coherence` column still compares the older metrics and prints `n/a` for coherence. `--model FILE` and `--runs N` are also supported. Stop the app (or point `--model` at a fixed copy) before comparing loop changes: the background trainer changes `model/palm.bin`, and the comparison notes when the step count differs.
 
 Measured before and after the relation-token / tree-search change, on the same
 model (352,486 steps), 24 prompts, 3 runs each:
@@ -390,9 +391,22 @@ quality 0.749. The tree search changed only the `compare a father and a whale`
 prompt on this set (quality 0.720 → 0.787): it reached the depth-3 chain
 `father is-a man is-a money is-a matter`, which the 2-hop `derive` misses.
 
-Tools: `tools/palm_check.cpp` (decoder self-test), `tools/web_check.cpp`
-(32 web and rule checks), `tools/bridge_check.cpp` (offline reply check),
-`tools/reply_bench.cpp` (fixed-prompt reply benchmark).
+Tools: `tools/palm_check.cpp` (decoder self-test), `tools/web_check.cpp` (32 web and rule checks), `tools/bridge_check.cpp` (offline reply check), `tools/reply_bench.cpp` (fixed-prompt reply benchmark), `tools/headspace_check.cpp` (Perlin world, grounding, interactions and trail).
+
+---
+
+## The headspace: a 3D Perlin world under every token
+
+[`src/headspace.{h,cpp}`](src/headspace.h) is a 3D environment built from Perlin noise. It is not a picture beside the chat: every token of every reply is grounded at its own place on the terrain, and the user can change the land and the words it holds.
+
+- **The world.** An island of 64 × 64 world units with a 65 × 65 heightmap. The terrain is improved 3D Perlin noise (Ken Perlin, 2002; permutation table, fade curve, gradient corners) summed as four octaves of fractal noise (`fbm`), with an island rim falloff; the default seed is 20261220 and another seed shifts the island in Perlin space. Height runs about -3 to +4 units.
+- **Grounding every token.** A word is placed by a deterministic FNV-1a hash of its letters: the hash picks a point on a golden-angle disc of radius 2 to 29 units, the ground height is the terrain height at that point, the beacon floats 0.9 to 2.0 units above it (from the hash), and the Perlin value under the point is kept with it. The same word always comes back to the same landmark; a new word needs no table. `ground("cat")` sits at (14.24, 1.09, -3.54) with ground -0.70 on the default island.
+- **The reply is a walk.** When a reply is committed, each word token is grounded at its home and becomes the world's trail in sentence order. `/api/chat` returns the tokens with `x, y, z, ground, noise`, and `headspace.trail` keeps the last reply. Punctuation is not a landmark.
+- **Interaction changes the headspace and the reply.** `POST /api/headspace` takes `{"action":"move","x":..,"z":..}`, `{"action":"terraform","x":..,"z":..,"radius":..,"delta":..}` (a smooth Gaussian raise or dip, up to 128 edits, delta clamped to ±3), `{"action":"pin","word":..,"x":..,"z":..}`, `{"action":"focus","word":..}` (an empty word clears it) and `{"action":"reset"}`. `GET /api/headspace` returns the seed, heightmap, player, edits, pins, focus, nearby word landmarks, focus words and trail.
+- **From the world to the words.** The reply loop reads `focusWords()` from the headspace: the focused word (weight 1.0) and every pin within 12 units of the player (weight 0.75) join the web evidence with `0.45 × weight`. Moving the player, pinning a word beside them or clicking a token in the 3D view therefore changes what the next reply talks about; with no focus and no pins in reach the evidence is unchanged, so the fixed-prompt benchmark stays clean. In a live check, focusing `whale` and pinning `money` beside the player gave `Q: what is a man?` → `A: Man is a matter of the whale.` with coherence 1.00.
+- **The 3D view.** `GET /` serves the chat and a WebGL panel (no external libraries, raw shaders). The mesh is built in the browser from the server heightmap (heights, finite-difference lighting, height colours); reply tokens are drawn as rising beacons joined by a trail line, pins in gold, the player as a dark marker, with word labels that follow the camera. Drag to orbit, wheel to zoom; click the terrain to move the player or to raise or lower the land (`Move`, `Raise land`, `Lower land`); click a token label or a nearby chip to focus that word; `Reset world` clears edits, pins, focus, trail and player.
+
+See `docs/palm_design.md` §9 for the design notes and §8 for the coherency research.
 
 ---
 
@@ -635,7 +649,10 @@ of state and the last exchange.
 
 The same conversation is available over HTTP at `http://localhost:8080`.
 The port comes from `IRIS_PORT`: `IRIS_PORT=3000 ./output/iris` makes the app
-listen on 3000 itself, which is what the preview panel reaches.
+listen on 3000 itself, which is what the preview panel reaches. The web client
+at `GET /` shows the chat beside the 3D headspace: a Perlin island rendered with
+WebGL, the reply's tokens grounded on it, and controls to move, raise or lower
+the land, focus a word and reset the world.
 
 The plan for the next language model — a small PaLM-style decoder, tokens
 grounded in the self web, semantic reasoning over a typed graph, and the
@@ -649,7 +666,9 @@ substrate wired into the loop — is in
 | route | body | returns |
 |-------|------|---------|
 | `GET /` | — | the web client |
-| `POST /api/chat` | `{"message": "hello"}` | `{"status":"ok","response":"...","self":"...","reason":"..."}` |
+| `POST /api/chat` | `{"message": "hello"}` | `{"status":"ok","response":"...","self":"...","reason":"...","palm":{...,"coherence":0.57},"headspace":{...}}` |
+| `GET /api/headspace` | — | the 3D world: seed, heightmap, player, edits, pins, focus, nearby, focus words, trail and tokens |
+| `POST /api/headspace` | `{"action":"move","x":0,"z":0}` · `terraform` (`x,z,radius,delta`) · `pin` (`word,x,z`) · `focus` (`word`) · `reset` | the new world state |
 | `POST /api/save` | — | `{"status":"saved"}` |
 | `POST /api/load` | — | `{"status":"loaded"}` |
 
@@ -675,6 +694,8 @@ src/
   palm.{h,cpp}            the PaLM-style decoder: block, training, vocabulary, checkpoint
   semantic_web.{h,cpp}    the typed web of meaning, rule engine and vector binding
   palm_bridge.{h,cpp}     the cognitive cycle: web, decoder, substrate, verification
+  headspace.{h,cpp}       the 3D Perlin-noise world: terrain, token homes, interactions
+  headspace_ui.h          the web page: chat and the WebGL headspace view
   corpus_boot.*           downloads both corpora and reads them as sentences
   boot_animation.*        the ASCII I.R.I.S aperture at startup
   memory_system.*         episodic memory

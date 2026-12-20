@@ -52,6 +52,23 @@ quality, with `--save` / `--compare` for before and after numbers
 0.747 and link_second 0.476 → 0.762 over the 24 prompts; a two-word `is a`
 label was measured worse (quality 0.719, link_second 0.405) and replaced.
 
+Two more steps followed. **Coherence** (see §8): the reply loop now measures
+coherence on every attempt, penalises a content word that joins neither the
+topic nor the anchored content word before it, caps a reply at 12 new tokens
+with a small length cost, rejects clipped endings after a determiner, pushes
+linking verbs 3.0 logits for definitions and tries a planned sentence from a
+solid `is-a` claim. On the same 352,486-step snapshot the 24-prompt benchmark
+moved coherence 0.314 → 0.568, coverage 0.882 → 0.926, link_second 0.762 →
+0.952, grounding 0.311 → 0.465, length 10.15 → 11.38, lp 0.735 → 0.730 and
+quality 0.747 → 0.780 (the score now includes coherence and the length cost).
+**Headspace** (see §9): `src/headspace.{h,cpp}` builds a 3D island from fractal
+Perlin noise (improved 3D Perlin, four octaves, 65 × 65 heightmap, seed
+20261220), gives every word a deterministic home on the terrain, grounds every
+token of every reply there (trail in `/api/headspace` and `/api/chat`), and lets
+the user move, terraform (raise or lower the land), pin and focus words through
+`POST /api/headspace`. A focused word and pins near the player join the reply
+evidence, and `GET /` now shows the 3D world with WebGL beside the chat.
+
 ---
 
 ## 1. What PaLM is
@@ -362,6 +379,184 @@ is never evidence of experience; keep that label honest in the docs.
 
 ---
 
+## 8. Coherence
+
+### 8.1 What the research says
+
+Local coherence is a property of the entities of a text: a sentence holds
+together when its entities form a connected chain with the topic. The entity
+grid (Barzilay & Lapata 2008) scores a text by how entities appear, persist
+and shift across sentences; the entity graph of Guinaudeau & Strube (2013) and
+the `Cohere` toolkit (2016) turn that into a graph centrality score. For
+generation from a knowledge graph, coherence-enhanced text planning (CETP,
+SIGIR 2021) keeps each sentence on a connected sub-graph of entities, and
+structure-aware KG-to-text generation (EMNLP 2023) scores plans before writing.
+Decoding work agrees from the other side: a small model's token distribution
+alone is a poor sentence objective. Contrastive decoding (ACL 2023) notes that
+repetition and topic drift are worse in small models; distributional
+constraints (ACL 2018) steer a reply toward the topic distribution of the
+prompt; `Taming Repetition in Dialogue Generation` (2021) and the practical
+guide of Xie (2018) list repetition penalties, n-gram blocking and explicit
+per-step constraints as the cheap fixes.
+
+The common recipe is therefore:
+
+1. define the coherence signal on the output (topic-anchored entity chain),
+2. constrain every decoding step with it (not only the final score),
+3. keep the sentence near the topic distribution and stop it before it drifts,
+4. plan from the graph when a fact is available,
+5. measure before and after on fixed prompts.
+
+I.R.I.S already had a repetition penalty, a content-word block and n-gram
+blocking. The missing pieces were 1, 2, 3 and 4.
+
+### 8.2 What was built
+
+All in `src/palm_bridge.cpp`:
+
+- **Coherence metric** (`coherenceOf`, `last_coherence`, `palm.coherence`,
+  `reply_bench` column `coherence`). Content words (glue words, punctuation and
+  relation labels are skipped) are walked in order. The first counts when it is
+  in the topic: a prompt word, a derived fact, or a web evidence word with
+  weight at least 0.35. Every later content word counts when it is in the topic
+  or follows the anchored content word before it through a web link
+  (`Web::neighbours`, any relation, cached). The metric is `coherent / content`.
+- **Drift guard at each step.** While drawing, a content word that joins
+  neither the topic nor the anchored last content word loses 2.2 logits. The
+  last content word and its anchored state are updated on every pick, starting
+  from the prompt's subject.
+- **Length control.** `maxNew` is 12 (was 16); every word past 12 costs 0.015 in
+  the attempt score; coherence has weight 0.09 and the other weights were
+  scaled to keep one point: 0.36 lpNorm + 0.21 coverage + 0.13 grounding +
+  0.13 grammar + 0.05 derived + 0.03 subject-first + linking bonus (0.08 for
+  definitions, 0.04 otherwise) + 0.09 coherence − 0.015 per extra word − 0.40
+  per contradiction.
+- **Grammar gate.** A clipped ending (`s`, `t`, `d`, `m`, `re`, `ve`, `ll`)
+  after a determiner is blocked while drawing and fails `passesGate`, so
+  `the's` cannot be generated.
+- **Definition shape.** The linking-verb push right after the subject is 3.0
+  logits (was 2.0).
+- **Grounded claim plan.** For a `what/who is/are/was/were` question the loop
+  looks up a solid `is-a` fact of the subject, builds `X is a/an Y.`, runs it
+  through the decoder to get its teacher-forced mean log-probability, and
+  scores it with the same `finalizeAttempt` as drawn attempts. It only wins
+  when it scores best; `trace` says `plan claim (kept)` when it does. On the
+  352k snapshot it rarely wins because the decoder rarely expects that exact
+  short sentence, so its `lpNorm` is low.
+
+### 8.3 Measured result
+
+Same model (352,486-step snapshot), 24 fixed prompts, 3 fixed seeds each,
+`tools/reply_bench.cpp`:
+
+| metric | before | after | delta |
+|---|---:|---:|---:|
+| coverage | 0.882 | 0.926 | +0.044 |
+| valid | 1.000 | 1.000 | +0.000 |
+| subject_first | 0.958 | 0.958 | +0.000 |
+| link_second | 0.762 | 0.952 | +0.190 |
+| length | 10.15 | 11.38 | +1.22 |
+| lp | 0.735 | 0.730 | −0.004 |
+| grounding | 0.311 | 0.465 | +0.154 |
+| coherence | 0.314 | 0.568 | +0.254 |
+| quality | 0.747 | 0.780 | +0.032 |
+
+The "before" row is the same loop with only the coherence metric added, so the
+other numbers are unchanged from the previous baseline. `quality` is the
+bridge's own score and its formula now includes coherence and the length cost,
+so its delta is not like-for-like. The guard penalty was chosen by measurement:
+
+| penalty | coherence | link_second | lp | length | quality |
+|---:|---:|---:|---:|---:|---:|
+| 1.0 | 0.440 | 0.952 | 0.724 | 10.10 | 0.759 |
+| 1.4 | 0.448 | 0.929 | 0.733 | 10.67 | 0.758 |
+| 1.8 | 0.499 | 0.929 | 0.736 | 11.08 | 0.769 |
+| **2.2** | **0.568** | **0.952** | **0.730** | **11.38** | **0.780** |
+| 2.6 | 0.657 | 0.857 | 0.720 | 11.68 | 0.781 |
+
+2.6 pushes coherence higher but breaks the definition shape (link_second) and
+lowers decoder confidence; 2.2 keeps both. The metric is a web-based proxy, not
+a human rating; the replies are still generated by an 835,968-parameter decoder
+and are not true answers.
+
+---
+
+## 9. Headspace: a 3D Perlin-noise world
+
+`src/headspace.{h,cpp}` and `src/headspace_ui.h`.
+
+### 9.1 The world
+
+- **Perlin noise.** Improved Perlin noise in 3D (Ken Perlin, 2002): the 256-entry
+  permutation table, quintic fade curve, gradient corners; clamped to [-1, 1].
+  `fbm(x, z, 4)` sums four octaves (amplitude halved, frequency doubled, third
+  axis `0.37 + 0.61·octave`).
+- **The island.** 64 × 64 world units, heightmap 65 × 65 (4,225 samples). Height
+  is `fbm((x+ox)·0.042, (z+oz)·0.042, 4) × 8.0 × rim`, where `ox`, `oz` come
+  from the seed (default 20261220) and `rim = 1 − 0.55·max(|x|,|z|)^6` sinks the
+  edge. On the default seed height runs −2.91 to +3.76.
+- **Edits.** `terraform(x, z, radius, delta)` adds a Gaussian bump or dip
+  (`delta · exp(−d² / 2σ²)`, `σ² = 0.5·radius² + 0.25`) to the height; at most
+  128 edits, `radius` 0.5 to 10, `delta` clamped to ±3; zero delta is ignored.
+
+### 9.2 Grounding every token
+
+A word is normalized (lower case, letters, digits, apostrophe). FNV-1a over its
+letters gives a 64-bit hash `h`; three slices `a, b, c ∈ [0, 1]` place it on a
+golden-angle disc: `radius = 2 + 27·√a`, `angle = 2π·b + 0.12·radius`, clamped to
+the island. The token's `ground` is the terrain height at (x, z), `noise` is the
+Perlin value there, and its beacon is `y = ground + 0.9 + 1.1·c`. The placement
+is a pure function of the word, so the same word always returns to the same
+landmark and no vocabulary-sized table is needed.
+
+`commitReply(words)` grounds every word token of the reply in order (skipping
+punctuation, at most 32) and stores it as the world's `trail`. `/api/chat`
+returns `headspace.tokens` with `x, y, z, ground, noise` for every reply token;
+`GET /api/headspace` returns the trail and the current snapshot.
+
+### 9.3 Interaction and feedback
+
+- `move(x, z)`: moves the player (clamped to the island edge).
+- `terraform(x, z, radius, delta)`: raises or lowers the land; the heightmap,
+  every token's `ground` on that spot, pins and the mesh change with it.
+- `pin(word, x, z)`: places a word landmark (at most 32; re-pinning moves it).
+- `focus(word)`: names one word the headspace holds; `focus("")` clears it.
+- `reset()`: clears player, edits, pins, focus and trail.
+
+`focusWords()` returns the focused word (weight 1.0) and pins within 12 units of
+the player (weight 0.75). The reply loop adds them to the web evidence as
+`0.45 × weight` before the grounded set is built, so the next reply can use the
+word and the coherence guard treats it as on-topic. With no focus and no pin in
+reach the evidence is unchanged. Verified live: with player at (5, −3), pin
+`money` at (6, −3) and focus `whale`, `/api/chat` for `what is a man?` returned
+`Man is a matter of the whale.` with coherence 1.00 and grounding 1.00, and
+`headspace.focus_words` was `[whale 1.0, money 0.75]`.
+
+### 9.4 API and 3D view
+
+`GET /api/headspace` and `POST /api/headspace` (`action`: `move`, `terraform`,
+`pin`, `focus`, `reset`) return one JSON snapshot: `seed, size, grid, min, max,
+heights[4225], player, edits, pins, focus, nearby, focus_words, trail, tokens`.
+`POST /api/chat` embeds the same snapshot in `headspace`, with `tokens` set to
+the reply that just ran.
+
+The page at `GET /` (`src/headspace_ui.h`) has no external assets. Its WebGL
+panel builds the island mesh from `heights` (height colours, finite-difference
+lighting, distance fog), draws the reply tokens as points above the terrain
+joined by a trail line, pins in gold and the player in dark grey, and places
+HTML word labels by projecting each landmark with the same view-projection
+matrix. Drag orbits, the wheel zooms, a click casts a ray against the heightmap
+and either moves the player or terraforms. Clicking a token label or a nearby
+chip POSTs `focus`; `Reset world` POSTs `reset`. Without WebGL the panel shows
+a note and the chat still works.
+
+`tools/headspace_check.cpp` checks Perlin determinism, range and continuity,
+fBm, the heightmap, seed changes, token homes (deterministic, on the terrain,
+beacon above ground), clamping, terraform raise/lower and far-field isolation,
+pins, nearby, focus words, the trail and reset.
+
+---
+
 ## References
 
 PaLM: <https://jmlr.org/papers/volume24/22-1144/22-1144.pdf> ·
@@ -395,4 +590,14 @@ IIT (Tononi): <https://pmc.ncbi.nlm.nih.gov/articles/PMC543470> ·
 Attention Schema Theory: <https://www.frontiersin.org/journals/psychology/articles/10.3389/fpsyg.2015.00500/full> ·
 Wilterson & Graziano: <https://www.pnas.org/doi/10.1073/pnas.2102421118> ·
 Active inference: <https://doi.org/10.1162/NECO_a_00912> ·
-NARS-GPT: <https://github.com/opennars/NARS-GPT>
+NARS-GPT: <https://github.com/opennars/NARS-GPT> ·
+Entity grid (Barzilay & Lapata): <https://aclanthology.org/J08-1001.pdf> ·
+Cohere local coherence toolkit: <https://aclanthology.org/L16-1649.pdf> ·
+CETP KG coherence planning: <https://dl.acm.org/doi/10.1145/3404835.3462865> ·
+Structure-aware KG-to-text: <https://aclanthology.org/2023.emnlp-main.537.pdf> ·
+Contrastive decoding: <https://aclanthology.org/2023.acl-long.687.pdf> ·
+Distributional constraints: <https://aclanthology.org/D18-1431.pdf> ·
+Taming repetition: <https://arxiv.org/pdf/2112.08657> ·
+Text generation practical guide: <https://cs.stanford.edu/~zxie/textgen.pdf> ·
+Perlin improved noise (2002): <https://mrl.cs.nyu.edu/~perlin/noise/> ·
+Perlin noise (1985): <https://doi.org/10.1145/325165.325247>

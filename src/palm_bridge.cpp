@@ -54,6 +54,10 @@ std::function<void(const std::string&)> g_log;
 Stats g_last;
 double g_boot_seconds = 0.0;
 
+// Coherence guard: logit penalty for a content word that joins neither the
+// topic nor the anchored content word before it.
+constexpr double kCoherencePenalty = 2.2;
+
 // Joins the trainer on shutdown, before the globals above are destroyed.
 struct JoinOnExit {
     ~JoinOnExit() {
@@ -159,6 +163,50 @@ const std::unordered_set<std::string>& glueWords() {
     return s;
 }
 
+// Relation labels are connector words, not content words.
+bool isContentWord(const std::string& t) {
+    if (t.empty() || isPunctToken(t)) return false;
+    if (glueWords().count(t)) return false;
+    static const std::unordered_set<std::string> labels = {"kind", "part", "cause", "opposite",
+                                                           "type"};
+    return labels.count(t) == 0;
+}
+
+// Web neighbours of a word (any relation), cached per thread.
+const std::unordered_set<std::string>& webLinks(const std::string& w) {
+    static thread_local std::unordered_map<std::string, std::unordered_set<std::string>> cache;
+    auto it = cache.find(w);
+    if (it != cache.end()) return it->second;
+    if (cache.size() > 16384) cache.clear();
+    std::unordered_set<std::string> set;
+    try {
+        for (const auto& nb : Web::get().neighbours(w, 24)) set.insert(nb.first);
+    } catch (...) {}
+    return cache.emplace(w, std::move(set)).first->second;
+}
+
+// Coherence: each content word of the reply must sit in the topic (prompt,
+// derived fact or web evidence) or follow the content word before it, and that
+// word must itself be anchored. Returns the share of content words that pass.
+double coherenceOf(const std::vector<std::string>& words,
+                   const std::unordered_set<std::string>& promptSet,
+                   const std::unordered_set<std::string>& derivedSet,
+                   const std::unordered_set<std::string>& groundedSet) {
+    int content = 0, coherent = 0;
+    std::string prev;
+    bool prevAnchored = false;
+    for (const auto& w : words) {
+        if (!isContentWord(w)) continue;
+        ++content;
+        const bool topic = promptSet.count(w) || derivedSet.count(w) || groundedSet.count(w);
+        const bool linked = prevAnchored && !prev.empty() && webLinks(prev).count(w);
+        if (topic || linked) ++coherent;
+        prev = w;
+        prevAnchored = topic || linked;
+    }
+    return content > 0 ? (double)coherent / (double)content : 0.0;
+}
+
 // Attach these to the word before them, with no space.
 bool attachesLeft(const std::string& t) {
     return t == "." || t == "," || t == "!" || t == "?" || t == ";" || t == ":" ||
@@ -199,6 +247,7 @@ struct Attempt {
     double lpNorm = 0.0;
     double coverage = 0.0;  // share of prompt content words the reply answers
     double grounding = 0.0; // share of reply tokens the web grounds
+    double coherence = 0.0; // share of reply content words tied to the topic
     double grammar = 0.0;   // 1 when the grammar gate passes
     double derived = 0.0;   // share of derived facts whose words the reply uses
     int violations = 0;     // rule-engine contradictions
@@ -231,6 +280,9 @@ bool passesGate(const std::vector<std::string>& w) {
     const auto& det = determiners();
     for (std::size_t i = 1; i < w.size(); ++i) {
         if (det.count(w[i]) && det.count(w[i - 1])) return false;
+        // A clipped ending ("s", "t", "d") never follows a determiner:
+        // no "the's".
+        if (det.count(w[i - 1]) && isClippedEnding(w[i])) return false;
     }
     std::unordered_map<std::string, int> count;
     for (const auto& t : w) {
@@ -252,6 +304,141 @@ double baseTemperature(const CognitiveField& f, const Percept& p) {
                   0.40, 0.90);
 }
 
+// Score one attempt: how well it reads, how much of the prompt it answers,
+// how much of it the web grounds, whether it passes the gate, how many
+// derived facts it touches, whether its content words stay on the topic, and
+// the price of any contradiction.
+void finalizeAttempt(Attempt& at, const std::unordered_set<std::string>& promptSet,
+                     const std::unordered_set<std::string>& derivedSet,
+                     const std::unordered_set<std::string>& groundedSet,
+                     bool needPrompt, bool needLink) {
+    static const auto& glue = glueWords();
+    int promptHit = 0;
+    for (const auto& s : promptSet) {
+        for (const auto& w : at.words) {
+            if (w == s) { ++promptHit; break; }
+        }
+    }
+    at.coverage = promptSet.empty() ? 0.0 : clamp01((double)promptHit / (double)promptSet.size());
+
+    // A reply that never names a prompt word does not answer the prompt.
+    at.valid = passesGate(at.words) && (!needPrompt || promptHit > 0);
+    at.grammar = at.valid ? 1.0 : 0.0;
+
+    int content = 0, grounded = 0;
+    for (const auto& w : at.words) {
+        if (glue.count(w) || isPunctToken(w)) continue;
+        ++content;
+        if (promptSet.count(w) || derivedSet.count(w) || groundedSet.count(w)) ++grounded;
+    }
+    at.grounding = content > 0 ? (double)grounded / (double)content : 0.0;
+    at.coherence = coherenceOf(at.words, promptSet, derivedSet, groundedSet);
+
+    if (!derivedSet.empty()) {
+        int hits = 0;
+        for (const auto& d : derivedSet) {
+            for (const auto& w : at.words) {
+                if (w == d) { ++hits; break; }
+            }
+        }
+        at.derived = clamp01((double)hits / (double)derivedSet.size());
+    }
+
+    try {
+        int v = 0;
+        Web::get().contradicts(at.words, &v);
+        at.violations = v;
+    } catch (...) { at.violations = 0; }
+
+    // The decoder's own confidence leads. Then come: the prompt words the
+    // reply answers, the web grounding, the sentence shape, the coherence of
+    // the content words, the derived facts, one point for opening on the
+    // prompt's subject, and one for a linking verb right after the subject.
+    static const std::unordered_set<std::string> linkVerbs = {
+        "is", "are", "was", "were", "has", "have", "had", "can", "will", "may",
+        "means", "lives"
+    };
+    const double subjectFirst =
+        (!at.words.empty() && promptSet.count(at.words.front())) ? 1.0 : 0.0;
+    const double linkSecond =
+        (at.words.size() >= 2 && linkVerbs.count(at.words[1])) ? 1.0 : 0.0;
+    const double linkBonus = needLink ? 0.08 : 0.04;
+    // A sentence that runs past 12 words loses a little for every extra word:
+    // a coherent reply says one thing and stops.
+    const double overLength = at.words.size() > 12 ? (double)(at.words.size() - 12) : 0.0;
+    at.score = 0.36 * at.lpNorm + 0.21 * at.coverage + 0.13 * at.grounding +
+               0.13 * at.grammar + 0.05 * at.derived + 0.03 * subjectFirst +
+               linkBonus * linkSecond + 0.09 * at.coherence -
+               0.015 * overLength - 0.40 * (double)at.violations;
+}
+
+// A planned sentence from a solid web claim for a definition question:
+// "Cat is a pet." The decoder scores it like any drawn attempt, so it is kept
+// only when it scores best.
+bool buildClaimAttempt(const std::string& subject, const std::vector<int>& promptIds,
+                       const std::vector<std::string>& tokens, int V,
+                       const std::unordered_set<std::string>& promptSet,
+                       const std::unordered_set<std::string>& derivedSet,
+                       const std::unordered_set<std::string>& groundedSet,
+                       bool needPrompt, bool needLink, Attempt& out) {
+    if (subject.empty()) return false;
+    Model& model = Model::get();
+    std::string object;
+    try {
+        for (const auto& t : Web::get().lookup(subject, 16)) {
+            if (t.relation != "is-a") continue;
+            if (!isWordLike(t.object) || stopWords().count(t.object)) continue;
+            if (model.idOf(t.object) == model.unkId()) continue;
+            if (!Web::get().prove(subject, "is-a", t.object, nullptr, 1)) continue;
+            object = t.object;
+            break;
+        }
+    } catch (...) { return false; }
+    if (object.empty()) return false;
+    auto takesAn = [](const std::string& w) {
+        if (w.empty()) return false;
+        const char c = (char)std::tolower((unsigned char)w[0]);
+        if (c != 'a' && c != 'e' && c != 'i' && c != 'o' && c != 'u') return false;
+        static const char* const keepA[] = {"uni", "use", "usu", "eu", "one"};
+        for (const char* p : keepA)
+            if (w.rfind(p, 0) == 0) return false;
+        return true;
+    };
+    Attempt at;
+    at.words = {subject, "is", takesAn(object) ? "an" : "a", object, "."};
+    // Teacher-forced confidence under the decoder.
+    const int ctx = model.config().ctx > 0 ? model.config().ctx : 96;
+    std::vector<int> ids = promptIds;
+    double lpSum = 0.0;
+    int lpN = 0;
+    for (const auto& w : at.words) {
+        if ((int)ids.size() > ctx - 1)
+            ids.erase(ids.begin(), ids.begin() + ((int)ids.size() - (ctx - 1)));
+        std::vector<float> lg;
+        try { lg = model.logits(ids); } catch (...) { return false; }
+        if ((int)lg.size() != V) return false;
+        int id = -1;
+        for (int i = 0; i < V; ++i)
+            if (tokens[(std::size_t)i] == w) { id = i; break; }
+        if (id < 0) return false;
+        double mx = (double)lg[0];
+        for (float v : lg) mx = std::max(mx, (double)v);
+        double Z = 0.0;
+        for (float v : lg) Z += std::exp((double)v - mx);
+        if (!(Z > 0.0) || !std::isfinite(Z)) return false;
+        // Log-space probability: a very unlikely word makes the mean fall, it
+        // does not throw the claim away.
+        lpSum += (double)lg[(std::size_t)id] - mx - std::log(Z);
+        ++lpN;
+        ids.push_back(id);
+    }
+    at.lp = lpN > 0 ? lpSum / (double)lpN : -6.0;
+    at.lpNorm = clamp01((at.lp + 4.0) / 4.0);
+    finalizeAttempt(at, promptSet, derivedSet, groundedSet, needPrompt, needLink);
+    out = at;
+    return true;
+}
+
 // Draw one attempt from the decoder with the web and the substrate biasing
 // every step.
 Attempt drawAttempt(const std::vector<std::string>& tokens, int V, int unk, int eos,
@@ -261,7 +448,8 @@ Attempt drawAttempt(const std::vector<std::string>& tokens, int V, int unk, int 
                     const std::unordered_set<std::string>& promptSet,
                     const std::unordered_set<std::string>& derivedSet,
                     const std::unordered_set<std::string>& groundedSet, bool needPrompt,
-                    bool needLink, double temperature, std::mt19937_64& rng, int maxNew) {
+                    bool needLink, double coherencePenalty, double temperature,
+                    std::mt19937_64& rng, int maxNew) {
     Attempt at;
     Model& model = Model::get();
     const int ctx = model.config().ctx > 0 ? model.config().ctx : 96;
@@ -288,6 +476,16 @@ Attempt drawAttempt(const std::vector<std::string>& tokens, int V, int unk, int 
     if (openId >= 0 && openId < V && !tokens[(std::size_t)openId].empty()) {
         at.words.push_back(tokens[(std::size_t)openId]);
         used[openId] = 1;
+    }
+    // Coherence chain: the last content word written and whether it is
+    // anchored to the topic. A content word that joins neither the topic nor
+    // an anchored last content word pays the drift penalty.
+    std::string lastContent;
+    bool lastAnchored = false;
+    if (!at.words.empty() && isContentWord(at.words.front())) {
+        lastContent = at.words.front();
+        lastAnchored = promptSet.count(lastContent) || derivedSet.count(lastContent) ||
+                       groundedSet.count(lastContent);
     }
 
     for (int step = 0; step < maxNew; ++step) {
@@ -324,6 +522,7 @@ Attempt drawAttempt(const std::vector<std::string>& tokens, int V, int unk, int 
             if (t.empty()) continue;
             if (at.words.empty() && step == 0 && badStarts().count(t)) continue;
             if (!lastWord.empty() && det.count(t) && det.count(lastWord)) continue;
+            if (!lastWord.empty() && det.count(lastWord) && isClippedEnding(t)) continue;
             double s = (double)lg[(std::size_t)id] + staticBias[(std::size_t)id];
             // The prompt words are in reach at the start of the reply. After
             // that the decoder leads, so the sentence stays fluent.
@@ -342,7 +541,16 @@ Attempt drawAttempt(const std::vector<std::string>& tokens, int V, int unk, int 
             // context can pull the decoder away from it, so push it lightly.
             if (needLink && step == 0 && openId >= 0 && at.words.size() == 1) {
                 static const std::unordered_set<std::string> linkWords = {"is", "are", "was", "were"};
-                if (linkWords.count(t)) s += 2.0;
+                if (linkWords.count(t)) s += 3.0;
+            }
+            // Coherence guard: content words stay on the topic or follow the
+            // anchored content word before them.
+            if (coherencePenalty > 0.0 && isContentWord(t)) {
+                const bool topic = promptSet.count(t) || derivedSet.count(t) ||
+                                   groundedSet.count(t);
+                const bool linked = lastAnchored && !lastContent.empty() &&
+                                    webLinks(lastContent).count(t) != 0;
+                if (!topic && !linked) s -= coherencePenalty;
             }
             auto uit = used.find(id);
             if (uit != used.end() && !glue.count(t)) {
@@ -399,6 +607,14 @@ Attempt drawAttempt(const std::vector<std::string>& tokens, int V, int unk, int 
             seenTri.insert(key);
         }
         at.words.push_back(t);
+        if (isContentWord(t)) {
+            const bool topic = promptSet.count(t) || derivedSet.count(t) ||
+                               groundedSet.count(t);
+            const bool linked = lastAnchored && !lastContent.empty() &&
+                                webLinks(lastContent).count(t) != 0;
+            lastContent = t;
+            lastAnchored = topic || linked;
+        }
         ids.push_back(id);
         if ((int)ids.size() > ctx) ids.erase(ids.begin(), ids.begin() + ((int)ids.size() - ctx));
         if (t == "." || t == "!" || t == "?") break;
@@ -406,64 +622,7 @@ Attempt drawAttempt(const std::vector<std::string>& tokens, int V, int unk, int 
 
     at.lp = lpN > 0 ? lpSum / (double)lpN : -6.0;
     at.lpNorm = clamp01((at.lp + 4.0) / 4.0);
-
-    // Score the attempt: how well it reads, how much of the prompt it answers,
-    // how much of it the web grounds, whether it passes the gate, how many
-    // derived facts it touches, and the price of any contradiction.
-    int promptHit = 0;
-    for (const auto& s : promptSet) {
-        for (const auto& w : at.words) {
-            if (w == s) { ++promptHit; break; }
-        }
-    }
-    at.coverage = promptSet.empty() ? 0.0 : clamp01((double)promptHit / (double)promptSet.size());
-
-    // A reply that never names a prompt word does not answer the prompt.
-    at.valid = passesGate(at.words) && (!needPrompt || promptHit > 0);
-    at.grammar = at.valid ? 1.0 : 0.0;
-
-    int content = 0, grounded = 0;
-    for (const auto& w : at.words) {
-        if (glue.count(w) || isPunctToken(w)) continue;
-        ++content;
-        if (promptSet.count(w) || derivedSet.count(w) || groundedSet.count(w)) ++grounded;
-    }
-    at.grounding = content > 0 ? (double)grounded / (double)content : 0.0;
-
-    if (!derivedSet.empty()) {
-        int hits = 0;
-        for (const auto& d : derivedSet) {
-            for (const auto& w : at.words) {
-                if (w == d) { ++hits; break; }
-            }
-        }
-        at.derived = clamp01((double)hits / (double)derivedSet.size());
-    }
-
-    try {
-        int v = 0;
-        Web::get().contradicts(at.words, &v);
-        at.violations = v;
-    } catch (...) { at.violations = 0; }
-
-    // The decoder's own confidence leads. Then come: the prompt words the
-    // reply answers, the web grounding, the sentence shape, the derived facts,
-    // one point for opening on the prompt's subject, and one for a linking
-    // verb right after the subject ("Cat is ..." reads better than "Cat the ...").
-    static const std::unordered_set<std::string> linkVerbs = {
-        "is", "are", "was", "were", "has", "have", "had", "can", "will", "may",
-        "means", "lives"
-    };
-    const double subjectFirst =
-        (!at.words.empty() && promptSet.count(at.words.front())) ? 1.0 : 0.0;
-    const double linkSecond =
-        (at.words.size() >= 2 && linkVerbs.count(at.words[1])) ? 1.0 : 0.0;
-    // A definition question ("what is a cat?") prefers a linking verb right
-    // after the subject ("Cat is ..." reads better than "Cat the ...").
-    const double linkBonus = needLink ? 0.10 : 0.04;
-    at.score = 0.38 * at.lpNorm + 0.22 * at.coverage + 0.14 * at.grounding +
-               0.14 * at.grammar + 0.05 * at.derived + 0.03 * subjectFirst +
-               linkBonus * linkSecond - 0.40 * (double)at.violations;
+    finalizeAttempt(at, promptSet, derivedSet, groundedSet, needPrompt, needLink);
     return at;
 }
 
@@ -646,6 +805,16 @@ std::string reply(const std::string& input, const CognitiveField& field,
             if (isWordLike(w) && !stop.count(w))
                 addEvidence(w, 0.5 * (0.5 + clamp01(field.workspace)));
         }
+        // The headspace offers the words it holds near the player (the focused
+        // word and nearby pins). They join the evidence like light anchors, so
+        // moving, pinning and focusing in the 3D world change what the reply
+        // talks about.
+        try {
+            for (const auto& fw : headspace::World::get().focusWords()) {
+                if (isWordLike(fw.word) && !stop.count(fw.word))
+                    addEvidence(fw.word, 0.45 * clamp01(fw.weight));
+            }
+        } catch (...) {}
         // Words the web has tied to the prompt strongly enough to count as
         // grounded: the reply uses them to stay on topic.
         std::unordered_set<std::string> groundedSet;
@@ -783,6 +952,18 @@ std::string reply(const std::string& input, const CognitiveField& field,
 
         const double T0 = baseTemperature(field, percept);
 
+        // A definition question can be answered by a planned sentence from a
+        // solid web claim ("Cat is a pet."); it is scored like a drawn attempt.
+        Attempt plan;
+        bool havePlan = false;
+        if (needLink && openId >= 0) {
+            try {
+                havePlan = buildClaimAttempt(tokens[(std::size_t)openId], promptIds, tokens, V,
+                                             promptSet, derivedSet, groundedSet, needPrompt,
+                                             needLink, plan);
+            } catch (...) { havePlan = false; }
+        }
+
         const std::uint64_t tick = (std::uint64_t)std::chrono::high_resolution_clock::now()
                                        .time_since_epoch().count();
         const std::uint64_t clockSeed = tick ^ ((std::uint64_t)(std::uintptr_t)&field << 1) ^
@@ -791,13 +972,18 @@ std::string reply(const std::string& input, const CognitiveField& field,
 
         Attempt best, bestRaw;
         bool haveBest = false, haveRaw = false;
+        if (havePlan && !plan.words.empty()) {
+            bestRaw = plan;
+            haveRaw = true;
+            if (plan.valid && plan.violations == 0) { best = plan; haveBest = true; }
+        }
         for (int a = 0; a < K; ++a) {
             const double T = clampd(T0 + 0.07 * ((double)a - 0.5 * (double)(K - 1)), 0.40, 1.10);
             Attempt at = drawAttempt(tokens, V, model.unkId(), model.eosId(),
                                      model.userTagId(), model.irisTagId(), promptIds,
                                      answerIds, openId,
                                      staticBias, promptSet, derivedSet, groundedSet, needPrompt,
-                                     needLink, T, rng, 16);
+                                     needLink, kCoherencePenalty, T, rng, 12);
             if (at.words.empty()) continue;
             if (!haveRaw || at.score > bestRaw.score) { bestRaw = at; haveRaw = true; }
             if (at.valid && at.violations == 0) {
@@ -842,6 +1028,18 @@ std::string reply(const std::string& input, const CognitiveField& field,
             if (!keep) out[i] = "an";
         }
 
+        // Every token of the reply is grounded at its home in the 3D Perlin
+        // world; the reply becomes the world's trail.
+        std::vector<headspace::TokenGround> groundedNow;
+        try {
+            headspace::World& hw = headspace::World::get();
+            hw.commitReply(out);
+            for (const auto& w : out) {
+                if (w.empty() || isPunctToken(w)) continue;
+                groundedNow.push_back(hw.ground(w));
+            }
+        } catch (...) {}
+
         std::string text = joinWords(out);
         for (char& c : text) {
             if (std::isalpha((unsigned char)c)) {
@@ -869,18 +1067,23 @@ std::string reply(const std::string& input, const CognitiveField& field,
             g_last.last_lp = kept.lpNorm;
             g_last.last_coverage = kept.coverage;
             g_last.last_grounding = kept.grounding;
+            g_last.last_coherence = kept.coherence;
+            g_last.last_grounded = groundedNow;
             g_last.last_relation_tokens = relationTokensUsed;
             g_last.last_tree_search = treeShape;
             g_last.last_tree = treeLines;
             g_last.last_derived = derived;
-            char buf[768];
+            const bool keptPlan = havePlan && kept.words == plan.words;
+            char buf[1024];
             std::snprintf(buf, sizeof(buf),
                           "kept the %s attempt of %d (score %.3f: lp %.2f cov %.2f ground %.2f "
-                          "grammar %.2f derived %.2f, %d contradictions); rel %zu tree %zu/%d; t=%.2f",
+                          "coh %.2f grammar %.2f derived %.2f, %d contradictions); rel %zu "
+                          "tree %zu/%d plan %s%s; t=%.2f",
                           keptAttempt ? "best valid" : "best raw", K, kept.score, kept.lpNorm,
-                          kept.coverage, kept.grounding, kept.grammar, kept.derived,
-                          kept.violations, relationTokensUsed.size(), treeLines.size(),
-                          treePruned, z);
+                          kept.coverage, kept.grounding, kept.coherence, kept.grammar,
+                          kept.derived, kept.violations, relationTokensUsed.size(),
+                          treeLines.size(), treePruned, havePlan ? "claim" : "none",
+                          keptPlan ? " (kept)" : "", z);
             g_last.last_trace = buf;
         }
         return text;
@@ -912,6 +1115,8 @@ Stats stats() {
     s.last_lp = g_last.last_lp;
     s.last_coverage = g_last.last_coverage;
     s.last_grounding = g_last.last_grounding;
+    s.last_coherence = g_last.last_coherence;
+    s.last_grounded = g_last.last_grounded;
     s.last_relation_tokens = g_last.last_relation_tokens;
     s.last_tree_search = g_last.last_tree_search;
     s.last_tree = g_last.last_tree;

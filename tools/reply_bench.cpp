@@ -58,13 +58,14 @@ struct PromptRow {
     double length = 0.0;     // reply length in words
     double lp = 0.0;         // decoder confidence over its tokens (0..1)
     double grounding = 0.0;  // share of content words the web grounds
+    double coherence = 0.0;  // share of content words tied to the topic
     double quality = 0.0;    // the bridge's score for the kept attempt
     bool definition = false;
 };
 
 struct Means {
     double coverage = 0.0, valid = 0.0, subjectFirst = 0.0, linkSecond = 0.0;
-    double length = 0.0, lp = 0.0, grounding = 0.0, quality = 0.0;
+    double length = 0.0, lp = 0.0, grounding = 0.0, coherence = 0.0, quality = 0.0;
     int linkPrompts = 0;
 };
 
@@ -126,6 +127,7 @@ Means meansOf(const std::vector<PromptRow>& rows) {
         m.length += r.length;
         m.lp += r.lp;
         m.grounding += r.grounding;
+        m.coherence += r.coherence;
         m.quality += r.quality;
         if (r.definition) {
             ++m.linkPrompts;
@@ -139,6 +141,7 @@ Means meansOf(const std::vector<PromptRow>& rows) {
     m.length /= n;
     m.lp /= n;
     m.grounding /= n;
+    m.coherence /= n;
     m.quality /= n;
     m.linkSecond = m.linkPrompts > 0 ? linkSum / (double)m.linkPrompts : 0.0;
     return m;
@@ -179,9 +182,10 @@ double toDouble(const std::map<std::string, std::string>& kv, const std::string&
 
 void printMeansLine(const Means& m) {
     std::printf("mean: coverage=%.3f valid=%.3f subject_first=%.3f link_second=%.3f "
-                "length=%.2f lp=%.3f grounding=%.3f quality=%.3f (link prompts=%d)\n",
+                "length=%.2f lp=%.3f grounding=%.3f coherence=%.3f quality=%.3f "
+                "(link prompts=%d)\n",
                 m.coverage, m.valid, m.subjectFirst, m.linkSecond, m.length, m.lp,
-                m.grounding, m.quality, m.linkPrompts);
+                m.grounding, m.coherence, m.quality, m.linkPrompts);
 }
 
 bool saveRun(const std::string& path, const std::string& modelPath, long long steps,
@@ -192,18 +196,19 @@ bool saveRun(const std::string& path, const std::string& modelPath, long long st
     f << "# reply_bench results (tab separated). Use --compare FILE to see deltas.\n";
     f << "# meta: model, steps, loss, vocab, prompts, runs\n";
     f << "# mean: coverage valid subject_first link_second link_prompts length lp "
-         "grounding quality\n";
+         "grounding quality coherence\n";
     f << "# prompt: index coverage valid subject_first link_second length lp grounding "
-         "quality reply0 prompt\n";
+         "quality reply0 prompt coherence\n";
     char buf[512];
     std::snprintf(buf, sizeof(buf), "meta\tmodel=%s\tsteps=%lld\tloss=%.4f\tvocab=%d\tprompts=%zu\truns=%d\n",
                   modelPath.c_str(), steps, loss, vocab, rows.size(), runs);
     f << buf;
     std::snprintf(buf, sizeof(buf),
                   "mean\tcoverage=%.4f\tvalid=%.4f\tsubject_first=%.4f\tlink_second=%.4f\t"
-                  "link_prompts=%d\tlength=%.4f\tlp=%.4f\tgrounding=%.4f\tquality=%.4f\n",
+                  "link_prompts=%d\tlength=%.4f\tlp=%.4f\tgrounding=%.4f\tquality=%.4f\t"
+                  "coherence=%.4f\n",
                   m.coverage, m.valid, m.subjectFirst, m.linkSecond, m.linkPrompts, m.length,
-                  m.lp, m.grounding, m.quality);
+                  m.lp, m.grounding, m.quality, m.coherence);
     f << buf;
     for (std::size_t i = 0; i < rows.size(); ++i) {
         const auto& r = rows[i];
@@ -211,7 +216,7 @@ bool saveRun(const std::string& path, const std::string& modelPath, long long st
                       "prompt\t%zu\t%.4f\t%.4f\t%.4f\t%.4f\t%.4f\t%.4f\t%.4f\t%.4f\t",
                       i + 1, r.coverage, r.valid, r.subjectFirst, r.linkSecond, r.length,
                       r.lp, r.grounding, r.quality);
-        f << buf << r.reply0 << '\t' << r.prompt << '\n';
+        f << buf << r.reply0 << '\t' << r.prompt << '\t' << r.coherence << '\n';
     }
     return (bool)f;
 }
@@ -227,6 +232,8 @@ bool compareRun(const std::string& path, long long curSteps, double curLoss,
     std::map<std::string, double> baseMean;
     struct BaseRow {
         double coverage = 0.0, valid = 0.0, linkSecond = 0.0, quality = 0.0;
+        double coherence = 0.0;
+        bool hasCoherence = false;
     };
     std::vector<BaseRow> baseRows;
     std::vector<std::string> basePrompts;
@@ -253,6 +260,10 @@ bool compareRun(const std::string& path, long long curSteps, double curLoss,
             br.valid = std::atof(cols[3].c_str());
             br.linkSecond = std::atof(cols[5].c_str());
             br.quality = std::atof(cols[9].c_str());
+            if (cols.size() >= 13) {
+                br.coherence = std::atof(cols[12].c_str());
+                br.hasCoherence = true;
+            }
             baseRows.push_back(br);
             basePrompts.push_back(cols[11]);
         }
@@ -276,14 +287,17 @@ bool compareRun(const std::string& path, long long curSteps, double curLoss,
 
     const Means m = cur;
     const double curVals[] = {m.coverage, m.valid, m.subjectFirst, m.linkSecond,
-                              m.length, m.lp, m.grounding, m.quality};
+                              m.length, m.lp, m.grounding, m.quality, m.coherence};
     const char* keys[] = {"coverage", "valid", "subject_first", "link_second",
-                          "length", "lp", "grounding", "quality"};
+                          "length", "lp", "grounding", "quality", "coherence"};
     const double baseLinkPrompts = baseMean.count("link_prompts") ? baseMean["link_prompts"] : 1.0;
     std::printf("%-14s %9s %9s %9s\n", "metric", "before", "after", "delta");
-    for (int k = 0; k < 8; ++k) {
+    for (int k = 0; k < 9; ++k) {
         const auto it = baseMean.find(keys[k]);
-        if (it == baseMean.end()) continue;
+        if (it == baseMean.end()) {
+            std::printf("%-14s %9s %9.3f %9s\n", keys[k], "-", curVals[k], "n/a");
+            continue;
+        }
         if (std::string(keys[k]) == "link_second" &&
             (m.linkPrompts == 0 || baseLinkPrompts == 0.0)) {
             std::printf("%-14s %9s %9s %9s\n", keys[k], "-", "-", "n/a");
@@ -300,9 +314,10 @@ bool compareRun(const std::string& path, long long curSteps, double curLoss,
         const BaseRow& b = baseRows[i];
         const PromptRow& r = rows[i];
         const bool linkChanged = r.definition && std::fabs(b.linkSecond - r.linkSecond) > 0.0005;
+        const bool cohChanged = b.hasCoherence && std::fabs(b.coherence - r.coherence) > 0.0005;
         if (std::fabs(b.coverage - r.coverage) <= 0.0005 &&
             std::fabs(b.valid - r.valid) <= 0.0005 &&
-            std::fabs(b.quality - r.quality) <= 0.0005 && !linkChanged)
+            std::fabs(b.quality - r.quality) <= 0.0005 && !linkChanged && !cohChanged)
             continue;
         if (!anyPrompt) {
             std::printf("\nprompt changes (mean over runs):\n");
@@ -313,6 +328,8 @@ bool compareRun(const std::string& path, long long curSteps, double curLoss,
                     b.coverage, r.coverage, b.valid, r.valid, b.quality, r.quality);
         if (r.definition)
             std::printf("  link %.2f -> %.2f", b.linkSecond, r.linkSecond);
+        if (b.hasCoherence)
+            std::printf("  coherence %.2f -> %.2f", b.coherence, r.coherence);
         std::printf("\n");
     }
     if (!anyPrompt) std::printf("\nno prompt-level change.\n");
@@ -379,7 +396,7 @@ int main(int argc, char** argv) {
         row.definition = isDefinitionPrompt(q);
         const auto content = promptContent(q);
         double sumCov = 0.0, sumValid = 0.0, sumFirst = 0.0, sumLink = 0.0;
-        double sumLen = 0.0, sumLp = 0.0, sumGround = 0.0, sumQuality = 0.0;
+        double sumLen = 0.0, sumLp = 0.0, sumGround = 0.0, sumCoh = 0.0, sumQuality = 0.0;
         for (int r = 0; r < runs; ++r) {
             const std::uint64_t seed = 0x5EED000000000000ULL +
                                        (std::uint64_t)i * 1000003ULL +
@@ -392,6 +409,7 @@ int main(int argc, char** argv) {
             sumValid += st.last_valid ? 1.0 : 0.0;
             sumLp += st.last_lp;
             sumGround += st.last_grounding;
+            sumCoh += st.last_coherence;
             sumQuality += st.last_quality;
             sumLen += (double)words.size();
             if (!words.empty() && content.count(words.front())) sumFirst += 1.0;
@@ -405,16 +423,17 @@ int main(int argc, char** argv) {
         row.length = sumLen / n;
         row.lp = sumLp / n;
         row.grounding = sumGround / n;
+        row.coherence = sumCoh / n;
         row.quality = sumQuality / n;
         rows.push_back(row);
 
         char linkBuf[16];
         std::snprintf(linkBuf, sizeof(linkBuf), "%.2f", row.linkSecond);
         std::printf("%2zu. %-34s cov %.2f valid %.2f first %.2f link %s len %4.1f "
-                    "lp %.2f ground %.2f q %.2f\n",
+                    "lp %.2f ground %.2f coh %.2f q %.2f\n",
                     i + 1, q.c_str(), row.coverage, row.valid, row.subjectFirst,
                     row.definition ? linkBuf : "n/a", row.length, row.lp, row.grounding,
-                    row.quality);
+                    row.coherence, row.quality);
         std::printf("    %s\n", row.reply0.empty() ? "(empty)" : row.reply0.c_str());
     }
     const Means m = meansOf(rows);

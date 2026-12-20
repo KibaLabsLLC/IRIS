@@ -51,6 +51,7 @@ MODULE_SRCS := $(SRC)iris_language.cpp \
                $(SRC)palm.cpp \
                $(SRC)semantic_web.cpp \
                $(SRC)palm_bridge.cpp \
+               $(SRC)headspace.cpp \
                $(SRC)corpus_boot.cpp \
                $(SRC)cognition_bridge.cpp \
                $(SRC)seed_book.cpp \
@@ -68,6 +69,7 @@ HEADERS := $(SRC)uac.h \
            $(SRC)module_integration.h \
            $(SRC)web_server.h \
            $(SRC)agi_api.h \
+           $(SRC)headspace_ui.h \
            $(SRC)enhanced_reasoning.h \
            $(SRC)memory_system.h \
            $(SRC)consciousness_coherence.h \
@@ -78,6 +80,7 @@ HEADERS := $(SRC)uac.h \
            $(SRC)palm.h \
            $(SRC)semantic_web.h \
            $(SRC)palm_bridge.h \
+           $(SRC)headspace.h \
            $(SRC)corpus_boot.h \
            $(SRC)cognition_bridge.h \
            $(SRC)seed_book.h \

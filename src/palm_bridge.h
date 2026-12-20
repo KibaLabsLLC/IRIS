@@ -22,6 +22,7 @@
 #include <string>
 #include <vector>
 
+#include "headspace.h"
 #include "iris_language.h"
 
 namespace iris {
@@ -45,6 +46,9 @@ struct Stats {
     double last_lp = 0.0;     // mean decoder confidence over its tokens (0..1)
     double last_coverage = 0.0;  // share of prompt words the reply names
     double last_grounding = 0.0; // share of reply content words the web grounds
+    double last_coherence = 0.0; // share of reply content words tied to the topic
+    // The reply's tokens, each grounded at its home in the 3D Perlin world.
+    std::vector<headspace::TokenGround> last_grounded;
     // Relation tokens written into the decoder context before the subject,
     // e.g. "is-a:animal"; empty when the prompt has no solid relations.
     std::vector<std::string> last_relation_tokens;

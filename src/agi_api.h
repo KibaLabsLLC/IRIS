@@ -32,6 +32,7 @@ private:
     HttpResponse handle_load(const HttpRequest& req);
     HttpResponse handle_clear(const HttpRequest& req);
     HttpResponse handle_ui(const HttpRequest& req);
+    HttpResponse handle_headspace(const HttpRequest& req);
     
     std::string json_escape(const std::string& str);
     std::string filter_markers(const std::string& text);
