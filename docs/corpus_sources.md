@@ -10,7 +10,7 @@ files are downloaded on the first boot or by the scripts under `tools/`.
 | Source | What it adds | Licence | How it is pulled |
 |---|---|---|---|
 | Project Gutenberg ebooks (17 titles) | Narrative grammar, dialogue and science. Includes Charles Darwin, *The Expression of the Emotions in Man and Animals* (#1227) and *On the Origin of Species* (#1228), *The Adventures of Tom Sawyer* (#74), *Treasure Island* (#120), *The Wonderful Wizard of Oz* (#55), *A Christmas Carol* (#46), *The Secret Garden* (#17396), *The Call of the Wild* (#215), *The War of the Worlds* (#36), *The Importance of Being Earnest* (#844) and *Adventures of Huckleberry Finn* (#76), beside *Moby-Dick* (#2701) and the five earlier books. | Public domain in the United States (Project Gutenberg permission page: <https://www.gutenberg.org/policy/permission.html>). | `src/corpus_boot.cpp` downloads `https://www.gutenberg.org/cache/epub/<id>/pg<id>.txt` with `curl` when a file is missing. |
-| Wikipedia most-read article intros | Current words and names; leads the vocabulary counts. | CC BY-SA 4.0. | `tools/fetch_modern_corpus.py` (Wikimedia pageviews + extracts API) → `corpus/modern.txt`. |
+| Wikipedia most-read article intros | Current words and names; leads the vocabulary counts. 400 most-read articles of the latest day (494 intros when last pulled). | CC BY-SA 4.0. | `tools/fetch_modern_corpus.py` (Wikimedia pageviews top endpoint, days relative to today, plus the extracts API) → `corpus/modern.txt`. |
 | Simple English Wikipedia intros | Short, plain sentences with common words, including feelings (emotion, love, fear, joy, grief) and everyday topics. 351 articles: a curated topic list plus the Basic English 850 word list. | CC BY-SA 4.0. | `tools/fetch_simple_wiki.py` (MediaWiki API) → `corpus/simple_wiki.txt`. |
 
 ## How the text is used
@@ -20,9 +20,14 @@ files are downloaded on the first boot or by the scripts under `tools/`.
 - Only sentences of 6 to 60 words are kept. Boilerplate, license text and
   disambiguation lines are dropped. The total budget is 1,350,000 words
   (`kDefaultMaxTokens` in `src/corpus_boot.h`), which fits every source pulled
-  today (65,401 sentences, 1,320,207 words).
+  today (65,771 sentences, 1,329,438 words).
 - The boot log prints one `corpus: <name> — <n> sentences, <n> words` line per
   source, and the total.
+- A file counts only when it holds real text. A missing or empty file is
+  downloaded again; a failed download is removed so the next boot retries, and
+  the built-in seed for that source stands in, so the modern words never drop
+  out. Script output is saved in `corpus/fetch_modern.log` and
+  `corpus/fetch_simple.log`.
 - The language model's saved file (`model/palm.bin`) carries its own 4,096-word
   vocabulary. New sources enrich the semantic web and the training stream at
   once; words outside the saved vocabulary become `<unk>` for the decoder until

@@ -272,8 +272,8 @@ over derived claims: each node is a claim, a step the rule engine cannot prove
 or that repeats a word is pruned, depth capped at 3), `contradicts` (negated
 `is-a` and antonym claims), `ground` (a deterministic grounded vector) and
 vector-symbolic binding (`bind`, `bundle`, `unbind`, `encodeTriple` with
-SUBJ / REL / OBJ roles). With the expanded corpus (65,401 sentences,
-1,320,207 words) the web has 38,039 nodes, 43,649 edges and 8,009 triples.
+SUBJ / REL / OBJ roles). With the expanded corpus (65,771 sentences,
+1,329,438 words) the web has 38,160 nodes, 43,880 edges and 8,179 triples.
 
 Extraction is strict. Facts come only from clear patterns (`X is a Y` when
 both sides are noun-like and the phrase ends there, `X is a kind of Y`,
@@ -451,9 +451,13 @@ no transformer in the reply path.
 
 `tools/fetch_modern_corpus.py` and `tools/fetch_simple_wiki.py` download the
 two Wikipedia texts; `src/corpus_boot.cpp` downloads the Gutenberg books. A
-download only runs when its file is missing; a boot without a network reads
-the built-in corpora instead. The sources, their licences and the candidates
-that were researched and held back are listed in
+download only runs when its file is missing or empty. The modern script picks
+its days from the current date and writes the file only when text arrived, so
+a failed run never leaves an empty corpus behind. Script output goes to
+`corpus/fetch_modern.log` and `corpus/fetch_simple.log`. When a text still
+cannot be loaded, the boot log says so and the built-in seed for that source
+takes its place, so the modern words never drop out. The sources, their
+licences and the candidates that were researched and held back are listed in
 [`docs/corpus_sources.md`](docs/corpus_sources.md).
 
 ### The self web

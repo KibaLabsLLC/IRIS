@@ -132,7 +132,7 @@ scaling — set values explicitly if we want the paper's block.
 A few MB of text cannot support a billion parameters. With the corpus already
 downloaded (`corpus/`: modern Wikipedia intros, Simple English Wikipedia
 intros, Moby-Dick and sixteen more public-domain Gutenberg books — see
-[`corpus_sources.md`](corpus_sources.md) — about 1.32M words) a realistic target
+[`corpus_sources.md`](corpus_sources.md) — about 1.33M words) a realistic target
 is **1–5 million parameters**.
 That still buys real next-token grammar and fluent short sentences, far beyond
 the current trigram + RNN-brain path.

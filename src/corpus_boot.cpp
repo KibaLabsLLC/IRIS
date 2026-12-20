@@ -78,9 +78,26 @@ bool junk(const std::string& s) {
     return false;
 }
 
-bool exists(const std::string& path) {
+// A corpus file counts only when it holds real text. A failed or cut download
+// can leave a missing or empty file; it is removed so the next boot retries.
+bool usable(const std::string& path, std::size_t min_bytes = 1000) {
     std::error_code ec;
-    return std::filesystem::is_regular_file(path, ec);
+    if (std::filesystem::is_regular_file(path, ec) &&
+        std::filesystem::file_size(path, ec) >= min_bytes && !ec)
+        return true;
+    if (std::filesystem::exists(path, ec)) std::filesystem::remove(path, ec);
+    return false;
+}
+
+// Python may be named python3 or python (Windows). Each script writes its
+// output to a small log in corpus/ so a failed download can be read later.
+bool runScript(const char* script, const std::string& args, const char* logPath) {
+    for (const char* py : {"python3", "python"}) {
+        const std::string cmd = std::string(py) + " " + script + " " + args +
+                                " > " + logPath + " 2>&1";
+        if (std::system(cmd.c_str()) == 0) return true;
+    }
+    return false;
 }
 
 std::string readAll(const std::string& path) {
@@ -156,38 +173,39 @@ std::vector<std::vector<std::string>> trainingSentences(
 
     // Download each corpus once. A failed download is not fatal: the compiled
     // corpus is read instead.
-    if (!exists(BOOK_PATH)) {
+    if (!usable(BOOK_PATH)) {
         if (log) log("corpus: downloading the book");
         const std::string cmd =
             std::string("curl -fsSL --max-time 180 -o ") + BOOK_PATH + " '" +
             BOOK_URL + "' >/dev/null 2>&1";
-        if (std::system(cmd.c_str()) != 0 && log)
-            log("corpus: the book did not download, using the built-in text");
+        if ((std::system(cmd.c_str()) != 0 || !usable(BOOK_PATH)) && log)
+            log("corpus: the book did not download, using the built-in book seed");
     }
-    if (!exists(MODERN_PATH)) {
+    if (!usable(MODERN_PATH)) {
         if (log) log("corpus: downloading the modern text");
-        const std::string cmd =
-            std::string("python3 tools/fetch_modern_corpus.py ") + MODERN_PATH +
-            " --days 1 >/dev/null 2>&1";
-        if (std::system(cmd.c_str()) != 0 && log)
-            log("corpus: the modern text did not download, using the built-in text");
+        const bool ok = runScript("tools/fetch_modern_corpus.py",
+                                  std::string(MODERN_PATH) + " --days 1",
+                                  "corpus/fetch_modern.log");
+        if ((!ok || !usable(MODERN_PATH)) && log)
+            log("corpus: the modern text did not download, using the built-in modern seed");
     }
-    if (!exists(SIMPLE_PATH)) {
+    if (!usable(SIMPLE_PATH)) {
         if (log) log("corpus: downloading the Simple English Wikipedia text");
-        const std::string cmd =
-            std::string("python3 tools/fetch_simple_wiki.py ") + SIMPLE_PATH +
-            " --limit 400 >/dev/null 2>&1";
-        if (std::system(cmd.c_str()) != 0 && log)
+        const bool ok = runScript("tools/fetch_simple_wiki.py",
+                                  std::string(SIMPLE_PATH) + " --limit 400",
+                                  "corpus/fetch_simple.log");
+        if ((!ok || !usable(SIMPLE_PATH)) && log)
             log("corpus: the Simple English text did not download");
     }
     for (const ExtraBook& b : EXTRA_BOOKS) {
-        if (exists(b.path)) continue;
+        if (usable(b.path)) continue;
         if (log) log(std::string("corpus: downloading ") + b.name);
         const std::string cmd =
             std::string("curl -fsSL --max-time 120 -o ") + b.path + " '" +
             "https://www.gutenberg.org/cache/epub/" + b.id + "/pg" + b.id +
             ".txt' >/dev/null 2>&1";
-        std::system(cmd.c_str());
+        if ((std::system(cmd.c_str()) != 0 || !usable(b.path)) && log)
+            log(std::string("corpus: ") + b.name + " did not download");
     }
 
     std::vector<std::vector<std::string>> out;
@@ -196,41 +214,45 @@ std::vector<std::vector<std::string>> trainingSentences(
 
     // Each source logs how much of it entered the training text. The modern
     // text comes first, so its words lead the counts; Simple English follows
-    // for plain sentences; then the books.
+    // for plain sentences; then the books. When a text file is missing (no
+    // network), its built-in seed takes its place, so the modern words never
+    // drop out of the training text.
     auto addSource = [&](const std::string& name, const std::string& raw,
-                         bool gutenbergHeader) {
+                         bool gutenbergHeader) -> bool {
         std::string text = raw;
         if (gutenbergHeader) stripBookHeader(text);
-        if (text.empty()) return;
+        if (text.empty()) return false;
         const std::size_t beforeS = out.size();
         const std::size_t beforeT = tokens;
         if (tokens < max_tokens) addText(text, out, tokens, max_tokens, seen);
         if (log)
             log("corpus: " + name + " — " + std::to_string(out.size() - beforeS) +
                 " sentences, " + std::to_string(tokens - beforeT) + " words");
+        return out.size() > beforeS;
     };
-    addSource("modern wikipedia", readAll(MODERN_PATH), false);
+    auto addSeed = [&](const std::string& name, const char* const* seed,
+                       std::size_t count) {
+        const std::size_t beforeS = out.size();
+        const std::size_t beforeT = tokens;
+        for (std::size_t i = 0; i < count && tokens < max_tokens; ++i) {
+            std::vector<std::string> toks = Language::tokenize(seed[i]);
+            if (toks.size() < 6) continue;
+            tokens += toks.size();
+            out.push_back(std::move(toks));
+        }
+        if (log)
+            log("corpus: " + name + " (built-in seed) — " +
+                std::to_string(out.size() - beforeS) + " sentences, " +
+                std::to_string(tokens - beforeT) + " words");
+    };
+    if (!addSource("modern wikipedia", readAll(MODERN_PATH), false))
+        addSeed("modern wikipedia", SEED_MODERN, SEED_MODERN_COUNT);
     addSource("simple english wikipedia", readAll(SIMPLE_PATH), false);
-    addSource("moby-dick", readAll(BOOK_PATH), true);
+    if (!addSource("moby-dick", readAll(BOOK_PATH), true))
+        addSeed("moby-dick", SEED_BOOK, SEED_BOOK_COUNT);
     for (const ExtraBook& b : EXTRA_BOOKS) {
         if (tokens >= max_tokens) break;
         addSource(b.name, readAll(b.path), true);
-    }
-
-    if (out.empty()) {
-        if (log) log("corpus: no file on disk, training on the built-in corpus");
-        for (std::size_t i = 0; i < SEED_MODERN_COUNT && tokens < max_tokens; ++i) {
-            std::vector<std::string> toks = Language::tokenize(SEED_MODERN[i]);
-            if (toks.size() < 6) continue;
-            tokens += toks.size();
-            out.push_back(std::move(toks));
-        }
-        for (std::size_t i = 0; i < SEED_BOOK_COUNT && tokens < max_tokens; ++i) {
-            std::vector<std::string> toks = Language::tokenize(SEED_BOOK[i]);
-            if (toks.size() < 6) continue;
-            tokens += toks.size();
-            out.push_back(std::move(toks));
-        }
     }
 
     if (log) {
