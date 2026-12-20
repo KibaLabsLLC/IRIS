@@ -166,13 +166,27 @@ bool attachesLeft(const std::string& t) {
            t == "'d" || t == "'m" || t == "\xE2\x80\x99s" || t == "%";
 }
 
+// The corpus tokenizer writes "it's" as two tokens: "it" and "s". Join the
+// clipped endings back with an apostrophe.
+bool isClippedEnding(const std::string& t) {
+    return t == "s" || t == "t" || t == "re" || t == "ve" || t == "ll" ||
+           t == "d" || t == "m";
+}
+
 std::string joinWords(const std::vector<std::string>& words) {
     std::string out;
     for (std::size_t i = 0; i < words.size(); ++i) {
         const std::string& w = words[i];
-        if (i == 0) out = w;
-        else if (attachesLeft(w)) out += w;
-        else out += " " + w;
+        if (i == 0) {
+            out = w;
+        } else if (attachesLeft(w)) {
+            out += w;
+        } else if (isClippedEnding(w) && !words[i - 1].empty() &&
+                   std::isalpha((unsigned char)words[i - 1].back())) {
+            out += "'" + w;
+        } else {
+            out += " " + w;
+        }
     }
     return out;
 }
@@ -191,10 +205,29 @@ struct Attempt {
     bool valid = false;
 };
 
+// Words that make a clause a sentence: an auxiliary or a common verb, or a
+// past/gerund form. A reply without one reads as a list of nouns.
+bool hasVerb(const std::vector<std::string>& w) {
+    static const std::unordered_set<std::string> verbs = {
+        "is", "are", "was", "were", "be", "been", "am", "has", "have", "had",
+        "do", "does", "did", "can", "could", "will", "would", "shall", "should",
+        "may", "might", "must", "means", "seems", "makes", "gives", "keeps",
+        "lives", "works", "helps", "tells", "shows", "comes", "goes", "takes",
+        "uses", "needs", "has", "hold", "holds", "stands", "lies", "sits",
+        "walks", "runs", "eats", "sleeps", "speaks", "thinks", "knows", "wants"
+    };
+    for (const auto& t : w) {
+        if (verbs.count(t)) return true;
+        if (t.size() > 3 && (t.ends_with("ed") || t.ends_with("ing"))) return true;
+    }
+    return false;
+}
+
 // The gate: a reply has to be a sentence, not a bag of words.
 bool passesGate(const std::vector<std::string>& w) {
     if (w.size() < 4) return false;
     if (badStarts().count(w.front())) return false;
+    if (!hasVerb(w)) return false;
     const auto& det = determiners();
     for (std::size_t i = 1; i < w.size(); ++i) {
         if (det.count(w[i]) && det.count(w[i - 1])) return false;
@@ -226,7 +259,8 @@ Attempt drawAttempt(const std::vector<std::string>& tokens, int V, int unk, int 
                     const std::vector<double>& staticBias,
                     const std::unordered_set<std::string>& promptSet,
                     const std::unordered_set<std::string>& derivedSet,
-                    double temperature, std::mt19937_64& rng, int maxNew) {
+                    const std::unordered_set<std::string>& groundedSet, bool needPrompt,
+                    bool needLink, double temperature, std::mt19937_64& rng, int maxNew) {
     Attempt at;
     Model& model = Model::get();
     const int ctx = model.config().ctx > 0 ? model.config().ctx : 96;
@@ -245,6 +279,16 @@ Attempt drawAttempt(const std::vector<std::string>& tokens, int V, int unk, int 
 
     const auto& det = determiners();
     const auto& glue = glueWords();
+    // When the context ends on the prompt's subject word, that word is the
+    // opening of the reply. The decoder continues from it as it does in a
+    // corpus sentence, so the reply starts on the prompt and stays fluent.
+    if (!promptIds.empty() && promptIds.front() > irisTag && promptIds.size() == 1) {
+        const int sid = promptIds.front();
+        if (sid >= 0 && sid < V && !tokens[(std::size_t)sid].empty()) {
+            at.words.push_back(tokens[(std::size_t)sid]);
+            used[sid] = 1;
+        }
+    }
 
     for (int step = 0; step < maxNew; ++step) {
         std::vector<float> lg;
@@ -275,22 +319,23 @@ Attempt drawAttempt(const std::vector<std::string>& tokens, int V, int unk, int 
         cand.clear();
         for (int id = 0; id < V; ++id) {
             if (id == unk || id == userTag || id == irisTag) continue;
-            if (id == eos && step < 6) continue;
+            if (id == eos && step < 3) continue;
             const std::string& t = tokens[(std::size_t)id];
             if (t.empty()) continue;
-            if (step == 0 && badStarts().count(t)) continue;
+            if (at.words.empty() && step == 0 && badStarts().count(t)) continue;
             if (!lastWord.empty() && det.count(t) && det.count(lastWord)) continue;
             double s = (double)lg[(std::size_t)id] + staticBias[(std::size_t)id];
-            // The prompt words are in reach at the start of the reply.
+            // The prompt words are in reach at the start of the reply. After
+            // that the decoder leads, so the sentence stays fluent.
             if (!tagIds.count(id)) {
                 bool isPromptWord = false;
                 for (int pi : promptIds) if (pi == id) { isPromptWord = true; break; }
                 if (isPromptWord && used.find(id) == used.end())
-                    s += step == 0 ? 7.0 : (step == 1 ? 4.5 : (step == 2 ? 2.5 : 1.0));
+                    s += step == 0 ? 2.5 : (step == 1 ? 1.2 : (step == 2 ? 0.6 : 0.2));
             }
             if (flow) {
                 auto fl = flow->find(id);
-                if (fl != flow->end()) s += 2.0 * fl->second;
+                if (fl != flow->end()) s += 1.0 * fl->second;
             }
             auto uit = used.find(id);
             if (uit != used.end() && !glue.count(t)) {
@@ -358,9 +403,6 @@ Attempt drawAttempt(const std::vector<std::string>& tokens, int V, int unk, int 
     // Score the attempt: how well it reads, how much of the prompt it answers,
     // how much of it the web grounds, whether it passes the gate, how many
     // derived facts it touches, and the price of any contradiction.
-    at.valid = passesGate(at.words);
-    at.grammar = at.valid ? 1.0 : 0.0;
-
     int promptHit = 0;
     for (const auto& s : promptSet) {
         for (const auto& w : at.words) {
@@ -369,19 +411,15 @@ Attempt drawAttempt(const std::vector<std::string>& tokens, int V, int unk, int 
     }
     at.coverage = promptSet.empty() ? 0.0 : clamp01((double)promptHit / (double)promptSet.size());
 
+    // A reply that never names a prompt word does not answer the prompt.
+    at.valid = passesGate(at.words) && (!needPrompt || promptHit > 0);
+    at.grammar = at.valid ? 1.0 : 0.0;
+
     int content = 0, grounded = 0;
     for (const auto& w : at.words) {
         if (glue.count(w) || isPunctToken(w)) continue;
         ++content;
-        if (promptSet.count(w) || derivedSet.count(w)) { ++grounded; continue; }
-        // A word the web has seen beside the prompt or derived terms counts.
-        for (const auto& s : promptSet) {
-            bool hit = false;
-            for (const auto& n : Web::get().neighbours(s, 6)) {
-                if (n.first == w) { hit = true; break; }
-            }
-            if (hit) { ++grounded; break; }
-        }
+        if (promptSet.count(w) || derivedSet.count(w) || groundedSet.count(w)) ++grounded;
     }
     at.grounding = content > 0 ? (double)grounded / (double)content : 0.0;
 
@@ -401,8 +439,24 @@ Attempt drawAttempt(const std::vector<std::string>& tokens, int V, int unk, int 
         at.violations = v;
     } catch (...) { at.violations = 0; }
 
-    at.score = 0.30 * at.lpNorm + 0.25 * at.coverage + 0.20 * at.grounding +
-               0.15 * at.grammar + 0.10 * at.derived - 0.40 * (double)at.violations;
+    // The decoder's own confidence leads. Then come: the prompt words the
+    // reply answers, the web grounding, the sentence shape, the derived facts,
+    // one point for opening on the prompt's subject, and one for a linking
+    // verb right after the subject ("Cat is ..." reads better than "Cat the ...").
+    static const std::unordered_set<std::string> linkVerbs = {
+        "is", "are", "was", "were", "has", "have", "had", "can", "will", "may",
+        "means", "lives"
+    };
+    const double subjectFirst =
+        (!at.words.empty() && promptSet.count(at.words.front())) ? 1.0 : 0.0;
+    const double linkSecond =
+        (at.words.size() >= 2 && linkVerbs.count(at.words[1])) ? 1.0 : 0.0;
+    // A definition question ("what is a cat?") prefers a linking verb right
+    // after the subject ("Cat is ..." reads better than "Cat the ...").
+    const double linkBonus = needLink ? 0.10 : 0.04;
+    at.score = 0.38 * at.lpNorm + 0.22 * at.coverage + 0.14 * at.grounding +
+               0.14 * at.grammar + 0.05 * at.derived + 0.03 * subjectFirst +
+               linkBonus * linkSecond - 0.40 * (double)at.violations;
     return at;
 }
 
@@ -518,10 +572,10 @@ std::string reply(const std::string& input, const CognitiveField& field,
         }
         std::vector<std::pair<std::string, double>> spread;
         try { spread = web.spread(seeds, 3, 24); } catch (...) {}
-        for (const auto& [w, mass] : spread) addEvidence(w, clamp01(mass) * 2.0);
+        for (const auto& [w, mass] : spread) addEvidence(w, clamp01(mass) * 1.0);
         for (const auto& s : seeds) {
             try {
-                for (const auto& n : web.neighbours(s, 4)) addEvidence(n.first, n.second * 0.8);
+                for (const auto& n : web.neighbours(s, 4)) addEvidence(n.first, n.second * 0.4);
             } catch (...) {}
         }
         for (const auto& s : seeds) {
@@ -529,7 +583,7 @@ std::string reply(const std::string& input, const CognitiveField& field,
                 for (const auto& rt : web.relationTokens(s, 4)) {
                     const std::size_t colon = rt.find(':');
                     if (colon != std::string::npos && colon + 1 < rt.size())
-                        addEvidence(lowerAscii(rt.substr(colon + 1)), 0.7);
+                        addEvidence(lowerAscii(rt.substr(colon + 1)), 0.3);
                 }
             } catch (...) {}
         }
@@ -543,13 +597,19 @@ std::string reply(const std::string& input, const CognitiveField& field,
                 if (w == "hops" || w == "hop" || w == "derived" || w == "rule" ||
                     w == "part" || w == "kind" || w == "type" || w == "svo") continue;
                 derivedSet.insert(w);
-                addEvidence(w, 0.9);
+                addEvidence(w, 0.35);
             }
         }
         for (const auto& a : field.anchors) {
             const std::string w = lowerAscii(a);
             if (isWordLike(w) && !stop.count(w))
-                addEvidence(w, 0.9 * (0.5 + clamp01(field.workspace)));
+                addEvidence(w, 0.5 * (0.5 + clamp01(field.workspace)));
+        }
+        // Words the web has tied to the prompt strongly enough to count as
+        // grounded: the reply uses them to stay on topic.
+        std::unordered_set<std::string> groundedSet;
+        for (const auto& [w, v] : evidence) {
+            if (v >= 0.35 && w.size() > 1) groundedSet.insert(w);
         }
         // An open goal pulls the words that answer the prompt.
         if (field.goal > 0.0) {
@@ -562,10 +622,23 @@ std::string reply(const std::string& input, const CognitiveField& field,
         const double biasScale = 0.6 + 0.8 * phi;
 
         // ── 3. propose ───────────────────────────────────────────────────
+        // The reply opens on the prompt's subject. The decoder continues from
+        // that word, which is how it learned sentences in the corpus. When the
+        // subject is not in the vocabulary, the known question words stay as
+        // context and the decoder starts freely.
         std::vector<int> promptIds;
-        promptIds.push_back(model.userTagId());
-        for (const auto& w : inWords) promptIds.push_back(model.idOf(w));
-        promptIds.push_back(model.irisTagId());
+        for (const auto& s : seeds) {
+            const int id = model.idOf(s);
+            if (id != model.unkId()) { promptIds.push_back(id); break; }
+        }
+        if (promptIds.empty()) {
+            promptIds.push_back(model.userTagId());
+            for (const auto& w : inWords) {
+                const int id = model.idOf(w);
+                if (id != model.unkId()) promptIds.push_back(id);
+            }
+            promptIds.push_back(model.irisTagId());
+        }
 
         std::vector<std::string> tokens((std::size_t)V);
         for (int id = 0; id < V; ++id) {
@@ -574,10 +647,21 @@ std::string reply(const std::string& input, const CognitiveField& field,
         std::vector<double> staticBias((std::size_t)V, 0.0);
         for (int id = 0; id < V; ++id) {
             const auto it = evidence.find(tokens[(std::size_t)id]);
-            if (it != evidence.end()) staticBias[(std::size_t)id] = biasScale * 3.0 * it->second;
-            if (promptSet.count(tokens[(std::size_t)id])) staticBias[(std::size_t)id] += biasScale * 4.0;
+            if (it != evidence.end())
+                staticBias[(std::size_t)id] = clampd(biasScale * 1.6 * it->second, 0.0, 4.0);
+            if (promptSet.count(tokens[(std::size_t)id])) staticBias[(std::size_t)id] += biasScale * 1.5;
         }
 
+        // Only a prompt word the decoder can write can be required in the reply.
+        bool needPrompt = false;
+        for (const auto& s : promptSet) {
+            if (model.idOf(s) != model.unkId()) { needPrompt = true; break; }
+        }
+        // A definition question asks for "X is ...".
+        const bool needLink = inWords.size() >= 2 &&
+                              (inWords[0] == "what" || inWords[0] == "who") &&
+                              (inWords[1] == "is" || inWords[1] == "are" ||
+                               inWords[1] == "was" || inWords[1] == "were");
         const double curiosity = clamp01(field.curiosity > 0.0 ? field.curiosity : 0.5);
         const double pe = clamp01(field.prediction_error);
         int K = (int)std::lround(3.0 + 2.0 * curiosity + 1.0 * pe);
@@ -596,7 +680,8 @@ std::string reply(const std::string& input, const CognitiveField& field,
             const double T = clampd(T0 + 0.07 * ((double)a - 0.5 * (double)(K - 1)), 0.40, 1.10);
             Attempt at = drawAttempt(tokens, V, model.unkId(), model.eosId(),
                                      model.userTagId(), model.irisTagId(), promptIds,
-                                     staticBias, promptSet, derivedSet, T, rng, 14);
+                                     staticBias, promptSet, derivedSet, groundedSet, needPrompt,
+                                     needLink, T, rng, 16);
             if (at.words.empty()) continue;
             if (!haveRaw || at.score > bestRaw.score) { bestRaw = at; haveRaw = true; }
             if (at.valid && at.violations == 0) {
@@ -612,9 +697,34 @@ std::string reply(const std::string& input, const CognitiveField& field,
         if (isPunctToken(out.back()) && out.back() != "." && out.back() != "!" && out.back() != "?") {
             while (!out.empty() && isPunctToken(out.back())) out.pop_back();
         }
+        // A sentence ends on a content word, not on a hanging glue word such as
+        // "and" or "the".
+        static const std::unordered_set<std::string> hanging = {
+            "the", "a", "an", "and", "or", "but", "that", "which", "who", "whom",
+            "whose", "when", "where", "why", "how", "what", "this", "these", "those",
+            "its", "his", "her", "their", "your", "my", "our", "he", "she", "it",
+            "they", "we", "you", "of", "to", "in", "on", "at", "for", "with",
+            "by", "from", "as"
+        };
+        while (out.size() > 3 && hanging.count(out.back())) out.pop_back();
         if (out.empty()) return std::string();
         const std::string lastTok = out.back();
         if (lastTok != "." && lastTok != "!" && lastTok != "?") out.push_back(".");
+
+        // "a" takes "an" before a vowel sound ("an american", but "a united state").
+        static const char* const keepA[] = {"uni", "use", "usu", "eu", "one"};
+        for (std::size_t i = 0; i + 1 < out.size(); ++i) {
+            if (out[i] != "a") continue;
+            const std::string& nxt = out[i + 1];
+            if (nxt.empty()) continue;
+            const char c0 = (char)std::tolower((unsigned char)nxt[0]);
+            if (c0 != 'a' && c0 != 'e' && c0 != 'i' && c0 != 'o' && c0 != 'u') continue;
+            bool keep = false;
+            for (const char* p : keepA) {
+                if (nxt.rfind(p, 0) == 0) { keep = true; break; }
+            }
+            if (!keep) out[i] = "an";
+        }
 
         std::string text = joinWords(out);
         for (char& c : text) {
@@ -622,6 +732,14 @@ std::string reply(const std::string& input, const CognitiveField& field,
                 c = (char)std::toupper((unsigned char)c);
                 break;
             }
+        }
+        // The pronoun is written with a capital letter, as in the corpus.
+        for (std::size_t pos = 0; pos < text.size(); ++pos) {
+            if (text[pos] != 'i') continue;
+            const bool leftOk = pos == 0 || !std::isalpha((unsigned char)text[pos - 1]);
+            const bool rightOk = pos + 1 >= text.size() ||
+                                 !std::isalnum((unsigned char)text[pos + 1]) || text[pos + 1] == '\'';
+            if (leftOk && rightOk) text[pos] = 'I';
         }
 
         const double z = clamp01(curiosity * 0.5 + pe * 0.5 - 0.25);

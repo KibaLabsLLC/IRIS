@@ -252,8 +252,14 @@ AdamW, gradient clipping, hand-written backward pass, OpenMP on the rows.
 **Training.** The first boot trains for 90 s and saves `model/palm.bin`. A
 background thread then trains 40 s and saves, every 45 s, so the model keeps
 improving while the engine runs. Later boots load the file and start at once.
-Measured on this machine: after 150 s, 8,552 steps, loss 5.69 (ppl 295); after
-180 s more, 18,743 steps and 405k tokens, loss 5.16 (ppl 174).
+The learning rate falls with the total step count
+(`0.003 / (1 + steps / 50000)`, floor 0.0003), and every training call saves a
+checkpoint every 30 s. Measured on this machine (native build, about 65
+steps/s): the first 150 s gave 8,552 steps and loss 5.69; the long training
+runs then reached 328,933 steps and 7.15M tokens — about 14 passes over the
+500k-token corpus. On 300 fixed corpus sentences (5,409 tokens), the mean
+cross-entropy fell from 5.13 (ppl 169) at 31.5k steps to 4.18 (ppl 65) at 327k
+steps.
 
 **The semantic web.** 28,065 nodes, 29,899 edges and 7,419 triples built from
 the corpus in about one second. Edge types: `next`, `near` (PPMI), `is-a`,
@@ -267,15 +273,25 @@ roles). Pattern extraction is heuristic, so some facts are noise; every triple
 carries a confidence and a source (`corpus` or `user`).
 
 **One turn.** Prompt words are seeds. Spreading activation, relations of those
-words and derived facts become a bonus map. The decoder draws 3 to 6 attempts
-of up to 14 tokens each, with the logits biased by: web evidence (scaled by
-`phi`), a direct bonus for prompt words, an early boost for the subject words
-(steps 0 to 2), a bonus for words that follow the last word in the web (flow),
-a penalty for repeated content words, and the workspace anchors and open goal
-from the substrate. Curiosity, arousal and certainty set the temperature; the
-substrate sets the number of attempts. Each attempt passes a grammar gate and
-the rule-engine contradiction check; the best-scoring attempt is kept. The
-reply effect flows back through `cognition::commit` as before.
+words and derived facts become a bonus map (kept light, so the decoder leads).
+The reply opens on the prompt's subject word, the first seed the vocabulary
+knows, and the decoder continues from that word the way it continues a corpus
+sentence. It draws 3 to 6 attempts of up to 16 more tokens each, with the
+logits biased by: web evidence (modest, scaled by `phi`), a bonus for unused
+prompt words (strongest at the start), a small bonus for words that follow the
+last word in the web (flow), a penalty for repeated content words, and the
+workspace anchors and open goal from the substrate. Curiosity, arousal and
+certainty set the temperature; the substrate sets the number of attempts. A
+reply is valid when it names a prompt word, passes the grammar gate (at least
+one verb, no doubled determiners, no content word three times) and the
+rule-engine contradiction check; for a definition question (`what is ...`) the
+second word must be a linking verb (`Cat is ...`). The best-scoring attempt is
+kept: decoder confidence leads, then prompt coverage, web grounding, sentence
+shape, a linking verb after the subject and derived facts. Clean-up joins
+clipped endings (`it s` → `it's`), writes `i` as `I`, fixes `a` to `an` before
+a vowel sound, and drops hanging glue words at the end. If the subject word is
+not in the vocabulary, the decoder starts freely from the known question
+words. The reply effect flows back through `cognition::commit` as before.
 
 **Substrate.** The global workspace supplies anchors, the goal pulls its
 words, `phi` sets the strength of the whole bias, qualia closes the
@@ -283,17 +299,20 @@ temperature, and the rule engine is the verifier. `GET /api/chat` now also
 returns `"palm": {vocab, params, loss, steps, attempts, quality, violations,
 web_nodes, web_edges, web_triples, derived, trace}`.
 
-Examples from the offline check at loss 5.16:
+Examples from `/api/chat` with the trained model (eval loss 4.18):
 
 ```
-Q: what is a dog?                A: Dog is a man and the whale of the same time.
-Q: tell me about the ocean       A: The ocean of it was a man.
-Q: how does the internet work?   A: Work the internet government of the house of the whale.
+Q: what is a dog?                A: Dog born may is an american actor and singer.
+Q: tell me about the ocean       A: Ocean the whale's head is a great sperm it is not very much for him.
+Q: how does the internet work?   A: Internet work in the film stars a leading actor and singer.
+Q: why is the sky blue?          A: Sky and I am not very much acquainted with mr.
 ```
 
-The sentences are grammatical and on the prompt's subject, but they are still
-shallow: the model has seen 405k tokens, a fraction of one corpus pass. The
-background trainer keeps going, and every save is a better model.
+The replies now read as English clauses and use the prompt's words. They are
+still not true answers: the corpus has no question-answer pairs, the model has
+835,968 parameters, and 4096-word vocabulary words such as `computer` stay
+out of vocabulary. The background trainer keeps going, and every save is a
+better model.
 
 Tools: `tools/palm_check.cpp` (decoder self-test), `tools/web_check.cpp`
 (17 web and rule checks), `tools/bridge_check.cpp` (offline reply check).

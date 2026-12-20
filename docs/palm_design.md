@@ -20,10 +20,18 @@ decoder logits, K = 3 to 6 attempts are drawn, the grammar gate and the rule
 engine verify them, and the best one is kept. The substrate enters through
 workspace anchors, the open goal, `phi`, qualia, curiosity and the number of
 attempts. The model trains 90 s at first boot and then in a background thread
-(40 s every 45 s) to `model/palm.bin`. Measured: loss 5.16 (ppl 174) after
-18,743 steps and 405k tokens. What remains from the plan as future work: the
-relation-token injection into the context window and the depth-3 tree search
-over derived claims (the scratchpad and derive step are in place).
+(40 s every 45 s) to `model/palm.bin`; the learning rate falls with the total
+step count and long runs checkpoint every 30 s. After the long training runs:
+328,933 steps, 7.15M tokens (about 14 passes over the 500k-token corpus), and
+held-out loss 4.18 (ppl 65) on 300 fixed corpus sentences, down from 5.13
+(ppl 169) before the runs. The reply loop was tuned with it: the reply opens on
+the prompt's subject word and the decoder continues from it; web evidence is
+light so the decoder leads; a reply must name a prompt word, contain a verb
+and, for `what is ...` questions, put a linking verb after the subject; text
+clean-up fixes clipped endings, `i` → `I`, `a` → `an` and hanging glue words.
+What remains from the plan as future work: the relation-token injection into
+the context window and the depth-3 tree search over derived claims (the
+scratchpad and derive step are in place).
 
 ---
 

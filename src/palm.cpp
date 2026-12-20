@@ -959,21 +959,38 @@ void Model::trainMore(const std::vector<std::vector<std::string>>& sentences, do
     const auto start = std::chrono::steady_clock::now();
     std::mt19937_64 rng((std::uint64_t)std::chrono::steady_clock::now().time_since_epoch().count());
     int local_steps = 0;
+    auto last_save = start;
+    bool saved_since_log = false;
     while (true) {
-        const double elapsed =
-            std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        const auto now = std::chrono::steady_clock::now();
+        const double elapsed = std::chrono::duration<double>(now - start).count();
         if (elapsed >= seconds) break;
         const std::vector<int>* s = nullptr;
         {
             std::lock_guard<std::mutex> lock(m.mu);
             if (m.enc.empty()) break;
             s = &m.enc[(std::size_t)(rng() % m.enc.size())];
-            m.stepLocked(*s, 0.0015);
+            // The learning rate decays with the total step count, so a long run
+            // settles instead of bouncing around a minimum.
+            const double lr = 0.003 / (1.0 + (double)m.steps / 50000.0);
+            m.stepLocked(*s, std::max(0.0003, lr));
         }
         local_steps++;
         if ((local_steps % 16) == 0) std::this_thread::yield();
+        // Checkpoint during a long run so progress is kept if it is cut short.
+        if (std::chrono::duration<double>(now - last_save).count() >= 30.0) {
+            save();
+            last_save = now;
+            saved_since_log = true;
+            if (log) {
+                Stats st = stats();
+                log("palm: training — steps " + std::to_string(st.steps) + ", tokens " +
+                    std::to_string(st.tokens) + ", loss " + std::to_string(st.loss) + " (ppl " +
+                    std::to_string(st.ppl) + ")");
+            }
+        }
     }
-    save();
+    if (!saved_since_log) save();
     if (log) {
         Stats st = stats();
         log("palm: background training — steps " + std::to_string(st.steps) + ", tokens " +
