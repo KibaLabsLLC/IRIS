@@ -1,0 +1,346 @@
+# Making I.R.I.S a small PaLM-style conversational engine
+
+Research notes and a build plan. Written after the stock predictor was removed,
+against the code that is in `src/` now: the language core (`iris_language`), the
+growing RNN brain (`hyperbrain`), the self web (`self_web`), the cognitive field
+(`cognition_bridge`), the observer/memory/trainer (`introspection`) and the
+substrate modules (`consciousness_*`, `metacognition_module`, `memory_system`,
+`goal_planning`, `enhanced_reasoning`).
+
+---
+
+## 1. What PaLM is
+
+Facts from Chowdhery et al. 2022, "PaLM: Scaling Language Modeling with
+Pathways" (<https://jmlr.org/papers/volume24/22-1144/22-1144.pdf>):
+
+- **Dense decoder-only Transformer.** Next-token prediction with a causal mask.
+  Not a mixture of experts.
+- **One block.**
+  `z = LN(x)`, `y = x + Attention(z) + MLP(z)`.
+  Attention and feed-forward run in parallel on the same normalised input
+  (the GPT-J form), not one after the other. Pre-LayerNorm. Final LN before the
+  output projection.
+- **SwiGLU MLP.** `MLP(u) = (Swish(uW1) ⊙ (uW3)) W2`, `Swish(a) = a·σ(a)`.
+  Three matrices, `d_ff = 4·d_model`.
+- **Multi-query attention (MQA).** Many query heads, one shared key head and
+  one shared value head. It shrinks the KV cache at decode time.
+- **RoPE.** Rotary position embeddings on queries and keys.
+- **Tied input/output embeddings, no biases** anywhere (LayerNorm keeps its
+  learned scale). With tied embeddings the logits are scaled by
+  `1/√d_model`.
+- **Vocabulary 256,000** SentencePiece tokens (whitespace kept, numbers split
+  into digits), context 2,048 tokens.
+
+| model | layers | d_model | query heads | head size | d_ff |
+|---|---:|---:|---:|---:|---:|
+| 8B | 32 | 4,096 | 16 | 256 | 16,384 |
+| 62B | 64 | 8,192 | 32 | 256 | 32,768 |
+| 540B | 118 | 18,432 | 48 | 256 | 73,728 |
+
+**PaLM 2** changed the training objective more than the block: a tuned mixture
+of denoising objectives in the spirit of UL2 (span corruption, prefix
+completion, extreme denoising), plus a wider and cleaned data mixture. The
+report does not disclose a new tokenizer or the exact objective mixture
+(<https://arxiv.org/html/2305.10403v3>, <https://arxiv.org/abs/2205.05131>).
+
+**Flan-PaLM** is PaLM instruction-tuned on 1,836 tasks, including nine
+chain-of-thought sets with written rationales (74,730 examples). Instruction
+tuning did not change the architecture; it taught the model to follow written
+instructions and to use intermediate steps
+(<https://arxiv.org/html/2210.11416>). That is the part that makes a base
+model feel like a conversation partner. PaLM 2's Instruct variants added full
+dialogue tuning on top.
+
+**Decoder-only vs T5/UL2.** T5 is encoder-decoder with bidirectional input
+attention and a cross-attention decoder. UL2 is an objective framework, not an
+architecture; it works with either backbone. I.R.I.S needs one causal decoder:
+it must continue a conversation, not translate a fixed input.
+
+Open reference code: `lucidrains/PaLM-pytorch`
+(<https://github.com/lucidrains/PaLM-pytorch>) implements the block above
+(parallel attention/MLP, shared LN, SwiGLU, RoPE, MQA, bias-free linears, tied
+embeddings). Watch its defaults: head size 64, embedding init 0.02, no logit
+scaling — set values explicitly if we want the paper's block.
+
+---
+
+## 2. What to copy for a CPU-only C++ model
+
+A few MB of text cannot support a billion parameters. With the corpus already
+downloaded (`corpus/`: the modern Wikipedia text, Moby-Dick, The Great Gatsby,
+The Hound of the Baskervilles, Frankenstein, Pride and Prejudice, Alice in
+Wonderland — about a dozen MB) a realistic target is **1–5 million parameters**.
+That still buys real next-token grammar and fluent short sentences, far beyond
+the current trigram + RNN-brain path.
+
+Keep:
+- causal decoder, next-token cross-entropy,
+- pre-LN, residual stream, weight tying,
+- parallel attention + MLP (cheap and exact to PaLM),
+- SwiGLU (three matrices; `d_ff = 4·d_model`),
+- RoPE (few lines of code, no learned position table),
+- no biases, logit scale `1/√d_model`,
+- a subword tokenizer (BPE trained on `corpus/` and `seed_modern`, 4k–16k
+  tokens) so words like `internet` are one or two pieces, not letters.
+
+Drop or defer:
+- 256k vocabulary (softmax cost),
+- MQA at tiny width (saves cache that is already tiny; harmless to keep as an
+  option, but plain multi-head is simpler to verify),
+- Pathways/distributed training (it fed the paper's name),
+- 2,048-token context (use 128–256; long context costs quadratic attention).
+
+### Two concrete configurations
+
+| config | layers | d_model | heads | head size | d_ff | ctx | vocab | params | fp32 size |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **tiny** (first) | 4 | 128 | 4 | 32 | 512 | 128 | 8k | ≈ 1.6M | 6.5 MB |
+| **small** (next) | 6 | 256 | 8 | 32 | 1024 | 256 | 16k | ≈ 10.6M | 42 MB |
+
+Training cost, `2·N·T` multiply-adds (bf16/fp32 mix not available on plain
+CPU; fp32 with AVX2 and OpenMP):
+- tiny, 10M tokens, 4 epochs: `2·1.6M·40M ≈ 1.3·10^14` flops. At ~20 GFLOPS
+  across cores that is about 1.7 hours. With a cap (e.g. 90 s at boot, then
+  continue on a background thread and checkpoint to `model.bin`) it refines
+  itself every run, like the RNN brain does today.
+- Start by measuring the real speed on this machine (one forward+backward step
+  per config) before committing to an epoch count.
+
+Boot order: load `model.bin` if present; else random init; train for a fixed
+time budget; save; serve. The current RNN brain did 1.45M positions in 62 s;
+the transformer will be slower per position, so the time budget is the dial.
+
+### How this changes the reply path
+
+Today a word is chosen by hand-tuned scores (0.46 trigram, 0.26 plane distance,
+0.24 brain, …). With a real decoder the **transformer logits are the base
+score**; the substrate and the grounding web become additive terms on logits (or
+a soft prefix), not the whole decision. That is the deepest change and the
+reason to do it.
+
+---
+
+## 3. Deep grounding: each token in a web
+
+The research on knowledge-graph LMs (KGLM, K-BERT, KnowBERT, ERNIE, KG-BART:
+see the reference list) agrees on one point: grounding enters **at the mentions
+that are in play**, as extra structure next to the token, not as one vector
+averaged over the vocabulary. For this engine the self web (`self_web.cpp`) is
+already the graph; the work is to make it typed, directed and used by the
+transformer.
+
+### 3.1 A typed, weighted, directed graph
+
+Replace bare ties with edges `(source, relation, target, weight, provenance)`:
+
+| relation | example | source |
+|---|---|---|
+| `next` | `the → cat` | corpus counts (exists) |
+| `near` | `warm ≈ joy` | embedding cosine (exists) |
+| `is-a` | `cat → animal` | patterns "a cat is an animal", "cats are animals" |
+| `part-of` | `wheel → car` | pattern "the wheel of a car" |
+| `antonym` | `hot × cold` | contrast patterns + distributional test |
+| `cause` | `rain → wet` | "because", "so", "makes" patterns |
+| `agent/action/patient` | `dog → chase → cat` | subject-verb-object triples parsed from corpus |
+| `self:*`, `field:*`, `brain:*` | existing | substrate (exists) |
+
+Do **not** mix relation signs: `antonym` and `near` are both strong ties but
+they pull in opposite directions. Keep one weight per relation type and give
+each type its own transform.
+
+### 3.2 How the graph reaches the transformer
+
+Three layers, in order of effort:
+
+1. **Grounded input embedding** (cheap, do first).
+   For token `w` in context `C`, compute a personalised PageRank / diffusion
+   from `w` over the typed graph with a small number of steps
+   (`p ← α·s + (1-α)·Pᵀp`; or `h ← (1-λ)x + λP h`), mix the result into the
+   token embedding: `e_w = LN(E[w] + β·g_w)`. `g_w` is a graph vector kept at
+   128–256 dims (the 2048-d table is 123 MB; propagate a projection, not the
+   whole thing). This gives every token a web-shaped meaning, including words
+   with thin corpus counts.
+2. **Relation tokens in the attention window** (K-BERT style).
+   When a token names an entity with a few edges, insert its top-k triples as
+   extra context tokens in the prompt: `cat | is-a: animal | part-of: tail`.
+   The visible attention mask lets the mention see its triple tokens. Costs
+   context slots; choose k by salience (how many prompt words touch the
+   entity).
+3. **Vector-symbolic memory** (for reasoning, see §4).
+   Encode triples as semantic pointers: `t = (SUBJ ⊛ cat) + (REL ⊛ eat) +
+   (OBJ ⊛ fish)` with circular convolution (`⊛`) binding and vector addition
+   bundling; unbind with the approximate inverse and clean up by nearest
+   neighbour over the vocabulary. This stores a relation in a fixed 512-d
+   vector and answers "what does the cat eat?" approximately. Use FFT for
+   `⊛` (naive is O(D²)). Useful as a fast relational cache, not as the graph
+   of record.
+
+### 3.3 Learning the relations without a labelled source
+
+The corpus is plain text, so relations must be extracted with patterns and
+counts:
+- `X is a Y` / `X are Ys` / `Y such as X` → `is-a`,
+- `the X of a Y` → `part-of`,
+- `X causes Y` / `X makes Y` / `Y because of X` → `cause`,
+- sentence subject-verb-object pairs (the POS tagger in `grammar_engine`
+  can seed this) → agent/action/patient,
+- antonymy: high cosine in context (same neighbours) + low attribution
+  similarity (they rarely replace each other in the corpus), or a small
+  curated list for the top 200 words.
+
+Keep provenance so a bad edge can be dropped.
+
+---
+
+## 4. Semantic reasoning
+
+"Semantic reasoning" here means: explicit, checkable steps over meaning, not
+longer text. The research review (LINC, chain-of-thought, self-consistency,
+tree-of-thoughts, RoG, active inference) points to a small set that fits a CPU
+engine:
+
+1. **Structured scratchpad.** A per-turn table of typed entries:
+   `claim(w, relation, x, confidence, source)`. Filled by parsing the prompt
+   and recalled triples; transformed by rules; then rendered to English by the
+   transformer. Kept in memory, shown in the API for inspection.
+2. **Rule engine over the typed graph.** Transitivity of `is-a` and `part-of`,
+   symmetry of `near`, classical negation for `antonym`, modus ponens on
+   `cause`. Ten rules cover most short inferential chains. Every derived edge
+   carries the rule that made it and the two premises.
+3. **Retrieval from the graph and memory.** For each content word of the
+   prompt, spread activation a few hops; the top nodes become context tokens
+   and workspace entries. This is the "semantic" half of reasoning — meaning
+   is reached, not just string-matched.
+4. **Multiple paths with a verifier.** Sample K completions (K = 3–6, the
+   existing attempt loop). Score each with: rule-engine consistency (does it
+   contradict an antonym or a known `is-a`?), how many prompt words it
+   answers, how much the graph supports it (sum of edge weights along its
+   content words), and the LM's own log-likelihood. Keep the best. This is
+   self-consistency with an explicit verifier instead of a vote.
+5. **Tree search over steps** only when a question has a "why/how/compare"
+   shape (detected by the prompt words). Each node is a derived claim; prune
+   when the rule engine rejects the step. Depth cap 3.
+6. **Active inference.** Prediction error from the field sets the number of
+   extra samples and whether to ask a clarifying question when the best
+   candidate scores near the runner-up. Uncertainty is a reason to probe, not
+   to guess.
+
+---
+
+## 5. Putting the substrate in the middle of the transformer
+
+The research on Global Workspace Theory with neural networks (VanRullen &
+Kanai 2021; Goyal et al. 2022; Juliani et al. 2022; LIDA) supports one strong
+pattern: keep a **bounded shared workspace** that modules write to and read
+from. I.R.I.S already has the workspace, φ, qualia, memory, goals, a self model
+and an observer. Wire them to the new model at these points, not as a report
+at the end:
+
+| substrate | where it enters the transformer | what it changes |
+|---|---|---|
+| **Global workspace** | a fixed block of context slots (e.g. last 16 positions before the prompt) rewritten each tick from the top workspace entries | what the model is "thinking about" right now; the broadcast that Goyal's shared workspace models |
+| **φ / integration** | gate on the residual update of the first and last block, `y = x + φ_gate·(Attn + MLP)`, and on the weight of graph vs logits | how strongly the layers are coupled; high φ → more coherent, lower temperature |
+| **qualia** | a soft prefix vector (projected to `d_model`) prepended to the hidden state | the felt state colours the next tokens, like a mood |
+| **attention schema / metacognition** | measured from attention maps: entropy per head, which tokens got mass; a small predictor learns to forecast the next step's focus | self-monitoring; when the schema is surprised, request a second sample (self-consistency) |
+| **episodic memory** | retrieve top-k past exchanges into context slots; ground their vectors in the same web | continuity across turns |
+| **goals** | written as tokens into the workspace block | steers generation toward an open goal |
+| **curiosity / prediction error** | temperature and sampling K; rate of online training (the trainer already rehearses) | exploration, learning after a surprise |
+| **self web / self model** | graph vectors in §3; `self:trust` scales how much the graph and the brain add to logits | confidence in its own answer |
+| **active inference loop** | after decoding: prediction error → update beliefs, memory, and if high, retrieve or ask | a real perception-action cycle, not a single pass |
+
+This is the "cognitive cycle" the literature describes for LIDA and the
+shared-workspace models: parse → retrieve → propose → select in workspace →
+generate/reason → verify → commit to memory and self-model. The transformer is
+the generator inside that loop; the substrate owns attention, persistence and
+verification.
+
+IIT φ here is a functional proxy (integration of the workspace and layers). It
+is never evidence of experience; keep that label honest in the docs.
+
+---
+
+## 6. Build plan (in order, each step measurable)
+
+1. **Tokenizer.** Byte-level BPE trained on `corpus/` + `seed_modern`, 8k
+   merges, saved to `model/tokenizer.bin`. Encode/decode round-trip test.
+2. **PaLM block in C++.** `src/palm.{h,cpp}`: RMS/LayerNorm, RoPE, causal
+   multi-head attention (optionally MQA), SwiGLU, parallel block, tied
+   embeddings, no bias. Forward only first; compare output shape/loss on a
+   fixed batch against a Python reference (numcheck) within 1e-4.
+3. **Training loop.** AdamW, gradient clipping, time-budget training, checkpoint
+   `model/model.bin`, resume. Measure tokens/s and loss curve on held-out
+   sentences (perplexity). Target: beat the current trigram+RNN bits/word.
+4. **Decoder integration.** Replace the hand-scored word choice with
+   `logits = LM(ctx) + α·graph_ground + β·substrate + γ·prompt_answer_bonus`;
+   keep the existing grammar gate and the subject rule as small biases.
+5. **Typed web.** Extend `self_web` with relation types and provenance; add
+   the extraction patterns; add PPR diffusion and grounded embeddings (§3.2).
+   Measure: probe sentences for `is-a` / `antonym` / `part-of` retrieval.
+6. **Semantic reasoning.** Scratchpad + 10-rule engine + verifier + K-sample
+   selection + depth-3 tree for how/why/compare. Measure on 30 hand-written
+   entailment/contradiction prompts.
+7. **Substrate wiring.** Workspace slots, φ gate, qualia prefix, attention
+   schema, active-inference probe. A/B each on a fixed prompt set (fluency,
+   prompt-word share, contradiction rate, latency).
+8. **Conversation.** Instruction-formatted pairs (short answers, questions,
+   corrections) and a memory of the dialogue; no stored canned replies.
+
+### Metrics to keep honest
+- held-out perplexity (LM only), before/after each step;
+- prompt-word share and grammar-gate failures (existing scripts);
+- relation probes (is-a, antonym, part-of) top-1/top-5;
+- contradiction rate under the rule engine;
+- latency per reply on this machine.
+
+---
+
+## 7. Risks
+
+- **Data**: a dozen MB of prose will not produce a general assistant. Set
+  expectations: fluent, topical, short replies; knowledge limited to the
+  corpus + what the user teaches.
+- **CPU training**: transformer throughput may be 10–30× slower per token than
+  the RNN brain. Budgeted training (boot + background) and a tiny config are
+  the mitigation; measure before sizing up.
+- **Grounding noise**: pattern-extracted relations will be wrong sometimes.
+  Carry provenance, keep a confidence, require two sources for strong edges.
+- **Over-claiming consciousness**: workspace and φ are engineering controls.
+  Say so in README and API docs.
+
+---
+
+## References
+
+PaLM: <https://jmlr.org/papers/volume24/22-1144/22-1144.pdf> ·
+PaLM 2: <https://arxiv.org/html/2305.10403v3> ·
+UL2: <https://arxiv.org/abs/2205.05131> ·
+Flan: <https://arxiv.org/html/2210.11416> ·
+T5: <https://arxiv.org/abs/1910.10683> ·
+PaLM-pytorch: <https://github.com/lucidrains/PaLM-pytorch> ·
+CoT: <https://arxiv.org/abs/2201.11903> ·
+Self-consistency: <https://arxiv.org/abs/2203.11171> ·
+Tree of thoughts: <https://arxiv.org/abs/2305.10601> ·
+LINC (neuro-symbolic): <https://aclanthology.org/2023.emnlp-main.313/> ·
+KGLM: <https://aclanthology.org/P19-1598/> ·
+K-BERT: <https://ojs.aaai.org/index.php/AAAI/article/view/5681> ·
+KnowBERT: <https://aclanthology.org/D19-1005.pdf> ·
+ERNIE (entity fusion): <https://aclanthology.org/P19-1139/> ·
+KG-BART: <https://ojs.aaai.org/index.php/AAAI/article/view/16796> ·
+KG-BART/Numberbatch retrofitting: <https://ojs.aaai.org/index.php/AAAI/article/view/11164> ·
+WordNet relations: <https://wordnet.princeton.edu/documentation/wninput5wn> ·
+node2vec: <https://snap.stanford.edu/node2vec> ·
+Poincare embeddings: <https://proceedings.neurips.cc/paper/2017/hash/59dfa2df42d9e3d41f5b02bfc32229dd-Abstract.html> ·
+GAT: <https://arxiv.org/abs/1710.10903> ·
+Semantic Pointer Architecture: <https://compneuro.uwaterloo.ca/research/spa/semantic-pointer-architecture.html> ·
+SPA/HRR: <https://www.nengo.ai/nengo-spa/user-guide/spa-intro.html> ·
+VSA survey: <https://pmc.ncbi.nlm.nih.gov/articles/PMC10588678/> ·
+Global workspace (Goyal et al.): <https://arxiv.org/html/2103.01197> ·
+VanRullen & Kanai: <https://www.cell.com/trends/neurosciences/fulltext/S0166-2236(21)00077-1> ·
+Juliani et al. (Perceiver): <https://escholarship.org/uc/item/2g55b9xx> ·
+LIDA: <https://aaai.org/papers/0011-fs07-01-011-%EF%80%A0lida-a-computational-model-of-global-workspace-theory-and-developmental-learning> ·
+IIT (Tononi): <https://pmc.ncbi.nlm.nih.gov/articles/PMC543470> ·
+Attention Schema Theory: <https://www.frontiersin.org/journals/psychology/articles/10.3389/fpsyg.2015.00500/full> ·
+Wilterson & Graziano: <https://www.pnas.org/doi/10.1073/pnas.2102421118> ·
+Active inference: <https://doi.org/10.1162/NECO_a_00912> ·
+NARS-GPT: <https://github.com/opennars/NARS-GPT>

@@ -471,6 +471,13 @@ of state and the last exchange.
 | `i` | API input note |
 
 The same conversation is available over HTTP at `http://localhost:8080`.
+The port comes from `IRIS_PORT`: `IRIS_PORT=3000 ./output/iris` makes the app
+listen on 3000 itself, which is what the preview panel reaches.
+
+The plan for the next language model — a small PaLM-style decoder, tokens
+grounded in the self web, semantic reasoning over a typed graph, and the
+substrate wired into the loop — is in
+[`docs/palm_design.md`](docs/palm_design.md).
 
 ---
 
