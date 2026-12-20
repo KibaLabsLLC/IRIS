@@ -309,8 +309,9 @@ words. The reply effect flows back through `cognition::commit` as before.
 **Substrate.** The global workspace supplies anchors, the goal pulls its
 words, `phi` sets the strength of the whole bias, qualia closes the
 temperature, and the rule engine is the verifier. `GET /api/chat` now also
-returns `"palm": {vocab, params, loss, steps, attempts, quality, violations,
-web_nodes, web_edges, web_triples, derived, trace}`.
+returns `"palm": {vocab, params, loss, steps, attempts, quality, valid, lp,
+coverage, grounding, violations, web_nodes, web_edges, web_triples, derived,
+trace}`.
 
 Examples from `/api/chat` with the trained model (eval loss 4.18):
 
@@ -327,8 +328,34 @@ still not true answers: the corpus has no question-answer pairs, the model has
 out of vocabulary. The background trainer keeps going, and every save is a
 better model.
 
+**Measuring replies.** `tools/reply_prompts.txt` holds 20 fixed test prompts
+and `tools/reply_bench.cpp` answers each one 3 times with fixed seeds, a fixed
+cognitive field and the current model. It prints one line per prompt and these
+means over all runs: prompt `coverage` (share of prompt words in the reply),
+`valid` (the kept attempt passed the grammar gate and the rules),
+`subject_first` (the reply opens on a prompt word), `link_second` (for the 14
+definition prompts, a linking verb right after the subject), reply `length` in
+words, decoder confidence `lp`, web `grounding`, and the bridge `quality`
+score. Because the seed is fixed, the same model gives the same numbers.
+
+```
+# record the baseline (already saved as tools/reply_bench_baseline.txt)
+/tmp/reply_bench --save tools/reply_bench_baseline.txt
+# after a change: rebuild, then see the numbers before and after
+/tmp/reply_bench --compare tools/reply_bench_baseline.txt
+```
+
+The baseline at 348,051 steps (loss 2.98) is: coverage 0.881, valid 0.967,
+subject_first 0.950, link_second 0.286, length 9.43, lp 0.768, grounding 0.215,
+quality 0.710. `--compare` prints the delta for each mean and lists every
+prompt whose coverage, validity, linking verb or quality changed. `--model
+FILE` and `--runs N` are also supported. Stop the app (or point `--model` at a
+fixed copy) before comparing loop changes: the background trainer changes
+`model/palm.bin`, and the comparison notes when the step count differs.
+
 Tools: `tools/palm_check.cpp` (decoder self-test), `tools/web_check.cpp`
-(17 web and rule checks), `tools/bridge_check.cpp` (offline reply check).
+(25 web and rule checks), `tools/bridge_check.cpp` (offline reply check),
+`tools/reply_bench.cpp` (fixed-prompt reply benchmark).
 
 ---
 

@@ -1,0 +1,26 @@
+# reply_bench results (tab separated). Use --compare FILE to see deltas.
+# meta: model, steps, loss, vocab, prompts, runs
+# mean: coverage valid subject_first link_second link_prompts length lp grounding quality
+# prompt: index coverage valid subject_first link_second length lp grounding quality reply0 prompt
+meta	model=model/palm.bin	steps=348051	loss=2.9797	vocab=4096	prompts=20	runs=3
+mean	coverage=0.8806	valid=0.9667	subject_first=0.9500	link_second=0.2857	link_prompts=14	length=9.4333	lp=0.7678	grounding=0.2153	quality=0.7101
+prompt	1	1.0000	1.0000	1.0000	0.3333	8.6667	0.8084	0.2083	0.7597	Cat and the united states on december.	what is a cat?
+prompt	2	1.0000	1.0000	1.0000	0.0000	11.3333	0.8524	0.1365	0.7330	Dog the film in the comedy series is an american television awards and a golden globe award.	what is a dog?
+prompt	3	0.0000	0.6667	0.0000	0.0000	5.3333	0.7531	0.0000	0.3795	A man who is to do.	what is a computer?
+prompt	4	1.0000	1.0000	1.0000	1.0000	11.6667	0.8112	0.1417	0.8181	Machine has been a very good man.	what is a machine?
+prompt	5	1.0000	1.0000	1.0000	0.0000	11.0000	0.5751	0.1810	0.6339	Ocean all men are as a very own.	what is the ocean?
+prompt	6	1.0000	1.0000	1.0000	0.0000	11.6667	0.7178	0.1726	0.6869	Ocean and all the men are too much of a very long time.	tell me about the ocean
+prompt	7	0.8333	1.0000	1.0000	0.0000	11.0000	0.5625	0.2730	0.6186	Sky and the boat had been a blue air of mind.	why is the sky blue?
+prompt	8	0.8333	1.0000	1.0000	0.0000	14.6667	0.7549	0.2143	0.6702	Internet work on july and was released in the united states by george vi.	how does the internet work?
+prompt	9	1.0000	1.0000	1.0000	0.6667	8.6667	0.7923	0.3286	0.8315	Whale fish are whales in the world of their most influential people.	what is a whale?
+prompt	10	1.0000	1.0000	1.0000	1.0000	7.3333	0.8359	0.2333	0.8528	Man is a very good little more than he is.	what is a man?
+prompt	11	1.0000	1.0000	1.0000	0.0000	8.6667	0.7478	0.3444	0.7474	House in the morning and we were there at last.	what is a house?
+prompt	12	1.0000	1.0000	1.0000	0.0000	11.3333	0.8259	0.1481	0.7246	Work in the film is a british television series of us.	what is work?
+prompt	13	1.0000	1.0000	1.0000	0.0000	5.0000	0.8962	0.3333	0.8022	Film and a leading actress.	what is a film?
+prompt	14	1.0000	0.6667	1.0000	0.0000	8.3333	0.7196	0.1778	0.6417	Music awards and had an academy award nomination.	what is music?
+prompt	15	1.0000	1.0000	1.0000	0.0000	10.0000	0.6996	0.1704	0.6964	Love and google have been named by time of the most influential people in the world.	what is love?
+prompt	16	1.0000	1.0000	1.0000	0.0000	9.3333	0.6723	0.2778	0.6843	Time I was in the city and had been there.	what is time?
+prompt	17	0.5000	1.0000	1.0000	0.0000	7.3333	0.8345	0.3611	0.6876	Ships are not so much as the same way.	how do ships sail?
+prompt	18	1.0000	1.0000	1.0000	1.0000	10.6667	0.8751	0.1448	0.8428	Country is one of the most influential people in the world.	what is a country?
+prompt	19	1.0000	1.0000	1.0000	0.0000	9.0000	0.9044	0.1667	0.7820	City born august is an american actress and singer.	tell me about a city
+prompt	20	0.4444	1.0000	1.0000	0.0000	7.6667	0.7178	0.2921	0.6081	People do not think.	why do people read books?

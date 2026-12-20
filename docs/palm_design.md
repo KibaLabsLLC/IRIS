@@ -35,9 +35,14 @@ the prompt's subject word and the decoder continues from it; web evidence is
 light so the decoder leads; a reply must name a prompt word, contain a verb
 and, for `what is ...` questions, put a linking verb after the subject; text
 clean-up fixes clipped endings, `i` → `I`, `a` → `an` and hanging glue words.
-What remains from the plan as future work: the relation-token injection into
-the context window and the depth-3 tree search over derived claims (the
-scratchpad and derive step are in place).
+Tuning is measured: `tools/reply_prompts.txt` holds 20 fixed prompts and
+`tools/reply_bench.cpp` answers them 3 times each with fixed seeds and a fixed
+field, then reports coverage, validity, subject-first, linking verb, length,
+decoder confidence, grounding and quality, with `--save` /
+`--compare` for before and after numbers (`tools/reply_bench_baseline.txt` is
+the recorded baseline). What remains from the plan as future work: the
+relation-token injection into the context window and the depth-3 tree search
+over derived claims (the scratchpad and derive step are in place).
 
 ---
 

@@ -530,7 +530,7 @@ bool ready() {
 }
 
 std::string reply(const std::string& input, const CognitiveField& field,
-                  const Percept& percept) {
+                  const Percept& percept, std::uint64_t seed) {
     try {
         if (!ready()) return std::string();
         Model& model = Model::get();
@@ -671,8 +671,9 @@ std::string reply(const std::string& input, const CognitiveField& field,
 
         const std::uint64_t tick = (std::uint64_t)std::chrono::high_resolution_clock::now()
                                        .time_since_epoch().count();
-        std::mt19937_64 rng(tick ^ ((std::uint64_t)(std::uintptr_t)&field << 1) ^
-                            ((std::uint64_t)inWords.size() * 0x9e3779b97f4a7c15ULL));
+        const std::uint64_t clockSeed = tick ^ ((std::uint64_t)(std::uintptr_t)&field << 1) ^
+                                        ((std::uint64_t)inWords.size() * 0x9e3779b97f4a7c15ULL);
+        std::mt19937_64 rng(seed != 0 ? seed : clockSeed);
 
         Attempt best, bestRaw;
         bool haveBest = false, haveRaw = false;
@@ -749,6 +750,10 @@ std::string reply(const std::string& input, const CognitiveField& field,
             g_last.last_attempts = K;
             g_last.last_quality = kept.score;
             g_last.last_violations = kept.violations;
+            g_last.last_valid = haveBest;
+            g_last.last_lp = kept.lpNorm;
+            g_last.last_coverage = kept.coverage;
+            g_last.last_grounding = kept.grounding;
             g_last.last_derived = derived;
             char buf[512];
             std::snprintf(buf, sizeof(buf),
@@ -784,6 +789,10 @@ Stats stats() {
     s.last_attempts = g_last.last_attempts;
     s.last_quality = g_last.last_quality;
     s.last_violations = g_last.last_violations;
+    s.last_valid = g_last.last_valid;
+    s.last_lp = g_last.last_lp;
+    s.last_coverage = g_last.last_coverage;
+    s.last_grounding = g_last.last_grounding;
     s.last_derived = g_last.last_derived;
     s.last_trace = g_last.last_trace;
     return s;

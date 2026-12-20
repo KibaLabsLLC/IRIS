@@ -1,0 +1,23 @@
+# Fixed prompts for tools/reply_bench.cpp — one prompt per line.
+# Keep this list stable so the numbers compare across loop changes.
+# Empty lines and lines starting with # are ignored.
+what is a cat?
+what is a dog?
+what is a computer?
+what is a machine?
+what is the ocean?
+tell me about the ocean
+why is the sky blue?
+how does the internet work?
+what is a whale?
+what is a man?
+what is a house?
+what is work?
+what is a film?
+what is music?
+what is love?
+what is time?
+how do ships sail?
+what is a country?
+tell me about a city
+why do people read books?

@@ -17,6 +17,7 @@
 #define IRIS_PALM_BRIDGE_H
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
@@ -39,6 +40,11 @@ struct Stats {
     int last_attempts = 0;
     double last_quality = 0.0;
     int last_violations = 0;
+    // Numbers for the kept attempt: usable for a fixed-prompt benchmark.
+    bool last_valid = false;  // the kept attempt passed the gate and rules
+    double last_lp = 0.0;     // mean decoder confidence over its tokens (0..1)
+    double last_coverage = 0.0;  // share of prompt words the reply names
+    double last_grounding = 0.0; // share of reply content words the web grounds
     std::vector<std::string> last_derived;
     std::string last_trace;   // one line: why the kept attempt was kept
 };
@@ -52,8 +58,10 @@ void boot(const std::vector<std::vector<std::string>>& sentences,
 bool ready();
 
 // Produce a reply with the cycle above. Returns a plain English sentence.
+// `seed` 0 picks a fresh seed from the clock. Any other value makes the reply
+// reproducible for the same model, web and field (tools/reply_bench.cpp).
 std::string reply(const std::string& input, const CognitiveField& field,
-                  const Percept& percept);
+                  const Percept& percept, std::uint64_t seed = 0);
 
 Stats stats();
 

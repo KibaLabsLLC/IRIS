@@ -131,6 +131,10 @@ HttpResponse AGI_API::handle_chat(const HttpRequest& req) {
              << ",\"steps\":" << ps.steps
              << ",\"attempts\":" << ps.last_attempts
              << ",\"quality\":" << std::fixed << std::setprecision(3) << ps.last_quality
+             << ",\"valid\":" << (ps.last_valid ? "true" : "false")
+             << ",\"lp\":" << ps.last_lp
+             << ",\"coverage\":" << ps.last_coverage
+             << ",\"grounding\":" << ps.last_grounding
              << ",\"violations\":" << ps.last_violations
              << ",\"web_nodes\":" << ps.web_nodes
              << ",\"web_edges\":" << ps.web_edges
