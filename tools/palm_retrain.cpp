@@ -8,8 +8,14 @@
 // Usage:
 //   palm_retrain [--model model/palm.bin] [--seconds 240] [--lr 0.0015]
 //                [--seed 7] [--save-every 20] [--out FILE]
+//                [--scratch] [--lr-min 0.0002]
+//
+// --scratch ignores --model: the vocabulary is rebuilt from the corpus and the
+// weights start at random. With --lr-min the learning rate falls on a cosine
+// curve from --lr to --lr-min across --seconds.
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -41,19 +47,27 @@ int main(int argc, char** argv) {
     const std::uint64_t seed =
         std::strtoull(argVal(argc, argv, "--seed", "7").c_str(), nullptr, 10);
     const double saveEvery = std::atof(argVal(argc, argv, "--save-every", "20").c_str());
+    bool scratch = false;
+    for (int i = 1; i < argc; ++i) {
+        const std::string a = argv[i];
+        if (a == "--scratch" || a == "--scratch=1" || a == "--scratch=true") scratch = true;
+    }
+    const double lrMin = std::atof(argVal(argc, argv, "--lr-min", "0").c_str());
 
     palm::Model& model = palm::Model::get();
-    if (!model.load(inPath)) {
+    auto log = [](const std::string& s) { std::printf("[corpus] %s\n", s.c_str()); };
+    auto sentences = corpus::trainingSentences(log);
+    if (scratch) {
+        model.initFresh(sentences);
+    } else if (!model.load(inPath)) {
         std::fprintf(stderr, "palm_retrain: cannot load %s\n", inPath.c_str());
         return 1;
     }
     const auto ms0 = model.stats();
-    std::printf("palm_retrain: model %s steps=%lld loss=%.4f vocab=%d lr=%.4f seconds=%.0f\n",
-                inPath.c_str(), ms0.steps, ms0.loss, ms0.vocab, lr, seconds);
+    std::printf("palm_retrain: %s %s steps=%lld loss=%.4f vocab=%d lr=%.4f lr_min=%.4f seconds=%.0f\n",
+                scratch ? "scratch" : "model", scratch ? "(random init)" : inPath.c_str(),
+                ms0.steps, ms0.loss, ms0.vocab, lr, lrMin, seconds);
     std::fflush(stdout);
-
-    auto log = [](const std::string& s) { std::printf("[corpus] %s\n", s.c_str()); };
-    auto sentences = corpus::trainingSentences(log);
     const int unk = model.unkId();
     const int eos = model.eosId();
     const int V = model.vocabSize();
@@ -94,14 +108,18 @@ int main(int argc, char** argv) {
         const auto now = std::chrono::steady_clock::now();
         const double elapsed = std::chrono::duration<double>(now - start).count();
         if (elapsed >= seconds) break;
+        const double frac = seconds > 0.0 ? std::min(1.0, elapsed / seconds) : 1.0;
+        const double lrNow = lrMin > 0.0
+                                 ? lrMin + (lr - lrMin) * 0.5 * (1.0 + std::cos(3.14159265358979 * frac))
+                                 : lr;
         const auto& ids = enc[(std::size_t)(rng() % enc.size())];
-        lossSum += model.trainStep(ids, lr);
+        lossSum += model.trainStep(ids, lrNow);
         lossN++;
         steps++;
         if (std::chrono::duration<double>(now - lastReport).count() >= 20.0) {
             const auto st = model.stats();
-            std::printf("  %5.0fs steps +%lld (total %lld) mean loss %.4f last %.4f\n",
-                        elapsed, steps, st.steps, lossSum / std::max(1, lossN), st.loss);
+            std::printf("  %5.0fs steps +%lld (total %lld) lr %.5f mean loss %.4f last %.4f\n",
+                        elapsed, steps, st.steps, lrNow, lossSum / std::max(1, lossN), st.loss);
             std::fflush(stdout);
             lossSum = 0.0;
             lossN = 0;

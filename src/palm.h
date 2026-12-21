@@ -59,6 +59,10 @@ public:
               double seconds_budget,
               const std::function<void(const std::string&)>& log = {});
 
+    // Start from random weights on a fresh vocabulary built from the sentences.
+    // No older checkpoint is read.
+    void initFresh(const std::vector<std::vector<std::string>>& sentences);
+
     bool ready() const;
 
     // Tokenizer: lower case, words and punctuation as separate tokens.

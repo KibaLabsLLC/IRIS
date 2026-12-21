@@ -495,6 +495,14 @@ against the 0.568 coherence / 0.780 quality baseline, this gives coherence
 1.000, subject_first 0.986 and length 11.79. That run is now
 `tools/reply_bench_baseline.txt`.
 
+A later run trained a fresh decoder from random weights on the expanded corpus
+with no old checkpoint (`tools/palm_retrain.cpp --scratch`: new 4,096-word
+table from the corpus, random init, cosine learning rate 0.002 → 0.0002). It
+ran 306,963 steps in 3,300 s (about 8× the warm-start retrain). Bench against
+the saved baseline: quality 0.830 vs 0.817, coherence 0.844 vs 0.807, lp 0.754
+vs 0.733, coverage 0.970 vs 0.965, subject_first 1.000 vs 0.986, valid 1.000,
+link_second 1.000, length 11.42 vs 11.79, grounding 0.478 vs 0.493.
+
 ---
 
 ## 9. Headspace: a 3D Perlin-noise world

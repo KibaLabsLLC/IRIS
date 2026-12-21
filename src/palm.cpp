@@ -893,6 +893,18 @@ void Model::boot(const std::vector<std::vector<std::string>>& sentences, double 
             " tokens, loss " + std::to_string(st.loss) + " in " + std::to_string(elapsed) + " s");
 }
 
+void Model::initFresh(const std::vector<std::vector<std::string>>& sentences) {
+    auto& m = *impl_;
+    std::lock_guard<std::mutex> lock(m.mu);
+    m.buildVocabFrom(sentences);
+    m.makeLayout((int)m.vocab.size());
+    m.initParams();
+    m.ready = true;
+    m.trained = false;
+    m.loaded = false;
+    m.enc.clear();
+}
+
 bool Model::ready() const {
     std::lock_guard<std::mutex> lock(impl_->mu);
     return impl_->ready && !impl_->vocab.empty();
