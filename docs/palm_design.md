@@ -688,10 +688,27 @@ steps, web nodes/edges, embedding and bigram counts, scan counts) and pushes
 the note into `S.internal_thoughts`. `/api/chat` returns `thought` and
 `palm.thought` (plus `palm.preloaded`, `palm.scan`, `palm.scan_web_grounded`,
 `palm.scan_headspace_grounded`), the TUI shows the last thought line, and the
-chat page shows a `state & thought` block under each reply. The model weights,
-semantic web and decoding are unchanged: `reply_bench` compared against the
-baseline with no prompt-level change (coverage 0.991, valid 1.000, quality
-0.866, coherence 1.000).
+chat page shows a `state & thought` block under each reply.
+
+The trace exposed three reporting faults, now fixed in the same file. The
+reply opened on the question word instead of the subject (`How you are been ...`);
+the fallback seed order now puts a pronoun subject first, so it opens `You are`.
+The grammar gate passed `are been` and scored a broken sentence 1.00; it now
+rejects `are been`/`is been` and pronoun-be agreement errors, and a graded
+score counts determiner misuse (`the how`, `a be`) and a dangling `was not.`.
+The commit note said every token was "grounded at headspace homes"; it now
+separates tokens with a home from tokens the web or the field grounds. For
+questions about its own state ("how are you", "how do you feel", "how's it
+going") the bridge answers from the observed field: mood from
+valence/arousal/phi, and high/moderate/low from trust. The trace marks this as
+a planned self-state sentence and scores it like any attempt.
+`Observer::afterReply` reads the decoder's grammar score, so a reply that fails
+its gate lowers trust. A boot check on the saved state returned `You ask how I
+feel. I feel clear, and my trust is high.` with grammar 1.00, coherence 0.83
+and grounding 0.83. The model weights and semantic web are unchanged;
+`reply_bench` against the baseline gives coverage 0.991, valid 1.000, coherence
+1.000, quality 0.840 (was 0.866; the lower score is the honest cost of
+counting broken grammar).
 
 ---
 

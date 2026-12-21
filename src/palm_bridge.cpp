@@ -167,6 +167,45 @@ const std::unordered_set<std::string>& determiners() {
     return s;
 }
 
+// Wh-words ask; they are not the subject of the answer.
+const std::unordered_set<std::string>& whWords() {
+    static const std::unordered_set<std::string> s = {
+        "what", "who", "whom", "whose", "which", "why", "how", "when", "where"
+    };
+    return s;
+}
+
+const std::unordered_set<std::string>& subjectPronouns() {
+    static const std::unordered_set<std::string> s = {
+        "i", "you", "he", "she", "it", "we", "they"
+    };
+    return s;
+}
+
+const std::unordered_set<std::string>& auxiliaries() {
+    static const std::unordered_set<std::string> s = {
+        "is", "are", "was", "were", "am", "be", "been", "being", "do", "does",
+        "did", "have", "has", "had", "can", "could", "will", "would", "shall",
+        "should", "may", "might", "must"
+    };
+    return s;
+}
+
+// Words that do not follow a determiner: "the how", "a be", "my not".
+const std::unordered_set<std::string>& notAfterDeterminer() {
+    static const std::unordered_set<std::string> s = {
+        "is", "are", "was", "were", "am", "be", "been", "being", "do", "does",
+        "did", "have", "has", "had", "can", "could", "will", "would", "shall",
+        "should", "may", "might", "must", "not", "of", "to", "in", "on", "at",
+        "for", "with", "by", "from", "as", "and", "or", "but", "if", "than",
+        "then", "so", "what", "who", "whom", "whose", "which", "why", "how",
+        "when", "where", "i", "you", "he", "she", "it", "we", "they", "me",
+        "him", "us", "them", "my", "your", "his", "her", "its", "our", "their",
+        "this", "that", "these", "those", "there", "here"
+    };
+    return s;
+}
+
 const std::unordered_set<std::string>& badStarts() {
     static const std::unordered_set<std::string> s = {
         "of", "to", "in", "on", "at", "for", "with", "by", "from", "and", "or", "but",
@@ -313,24 +352,112 @@ bool hasVerb(const std::vector<std::string>& w) {
     return false;
 }
 
-// The gate: a reply has to be a sentence, not a bag of words.
-bool passesGate(const std::vector<std::string>& w) {
-    if (w.size() < 4) return false;
-    if (badStarts().count(w.front())) return false;
-    if (!hasVerb(w)) return false;
+// Grammar breaks of a reply. A hard break fails the gate; a soft break only
+// lowers the grammar score, so the trace never calls a broken sentence clean.
+struct GrammarBreaks {
+    int hard = 0;
+    int soft = 0;
+};
+
+GrammarBreaks grammarBreaks(const std::vector<std::string>& w) {
+    GrammarBreaks g;
+    if (w.size() < 4) { ++g.hard; return g; }
+    if (badStarts().count(w.front())) ++g.hard;
+    if (!hasVerb(w)) ++g.hard;
     const auto& det = determiners();
     for (std::size_t i = 1; i < w.size(); ++i) {
-        if (det.count(w[i]) && det.count(w[i - 1])) return false;
+        if (det.count(w[i]) && det.count(w[i - 1])) ++g.hard;
         // A clipped ending ("s", "t", "d") never follows a determiner:
         // no "the's".
-        if (det.count(w[i - 1]) && isClippedEnding(w[i])) return false;
+        if (det.count(w[i - 1]) && isClippedEnding(w[i])) ++g.hard;
+        // "the how", "a be", "my not": the determiner has no noun after it.
+        if (det.count(w[i - 1]) && notAfterDeterminer().count(w[i])) ++g.soft;
     }
     std::unordered_map<std::string, int> count;
     for (const auto& t : w) {
-        if (glueWords().count(t)) continue;
-        if (++count[t] >= 3) return false;
+        if (isPunctToken(t) || glueWords().count(t)) continue;
+        if (++count[t] >= 3) ++g.hard;
     }
-    return true;
+    static const std::unordered_set<std::string> bePresent = {
+        "is", "are", "was", "were", "am", "be"
+    };
+    static const std::unordered_set<std::string> beForms = {
+        "is", "are", "was", "were", "am", "be", "been"
+    };
+    for (std::size_t i = 0; i + 1 < w.size(); ++i) {
+        // "are been", "is been": "been" needs have/has/had before it.
+        if (bePresent.count(w[i]) && w[i + 1] == "been") ++g.hard;
+        // Subject pronoun and be-verb agreement.
+        const std::string& s = w[i];
+        const std::string& v = w[i + 1];
+        if (s == "i" && (v == "is" || v == "are")) ++g.hard;
+        else if (s == "you" && (v == "is" || v == "was")) ++g.hard;
+        else if ((s == "he" || s == "she" || s == "it") && (v == "are" || v == "were")) ++g.hard;
+        else if ((s == "we" || s == "they") && (v == "is" || v == "was")) ++g.hard;
+    }
+    // "was not." with no word after "not": the negation dangles.
+    for (std::size_t i = 0; i + 2 < w.size(); ++i) {
+        if (beForms.count(w[i]) && w[i + 1] == "not" && isPunctToken(w[i + 2])) ++g.soft;
+    }
+    return g;
+}
+
+// The gate: a reply has to be a sentence, not a bag of words.
+bool passesGate(const std::vector<std::string>& w) {
+    return grammarBreaks(w).hard == 0;
+}
+
+double grammarScore(const std::vector<std::string>& w) {
+    const GrammarBreaks g = grammarBreaks(w);
+    if (g.hard > 0) return 0.0;
+    return clamp01(1.0 - 0.25 * (double)g.soft);
+}
+
+// "how are you", "how are you doing", "how do you feel", "how's it going",
+// "how is everything": a question about the system's own state.
+bool isSelfStateQuestion(const std::vector<std::string>& words) {
+    std::vector<std::string> w;
+    for (const auto& t : words) {
+        if (t.empty() || isPunctToken(t)) continue;
+        w.push_back(t);
+    }
+    // "how's" can arrive as one token or split into "how", "'", "s".
+    if (!w.empty() && (w[0] == "how's" || w[0] == "how\xE2\x80\x99s")) {
+        w[0] = "how";
+        w.insert(w.begin() + 1, "is");
+    } else if (w.size() >= 2 && w[0] == "how" && w[1] == "s") {
+        w[1] = "is";
+    }
+    if (w.empty() || w[0] != "how") return false;
+    if (w.size() >= 2 && (w[1] == "are" || w[1] == "r")) {
+        if (w.size() == 2) return true;
+        return w[2] == "you" || w[2] == "u" || w[2] == "things" || w[2] == "it" ||
+               w[2] == "they" || w[2] == "we";
+    }
+    if (w.size() >= 4 && (w[1] == "do" || w[1] == "does") &&
+        (w[2] == "you" || w[2] == "u" || w[2] == "it") &&
+        (w[3] == "feel" || w[3] == "do"))
+        return true;
+    if (w.size() >= 2 && w[1] == "is") {
+        if (w.size() == 2) return true;
+        return w[2] == "it" || w[2] == "everything" || w[2] == "life" || w[2] == "all";
+    }
+    return false;
+}
+
+// One word for the state the field is in; the same words Observer uses.
+std::string fieldMood(const CognitiveField& f) {
+    if (f.valence < -0.25) return f.phi > 0.55 ? "heavy" : "low";
+    if (f.valence > 0.25) return f.arousal > 0.60 ? "bright" : "warm";
+    if (f.arousal > 0.65) return "alert";
+    if (f.phi > 0.60) return "clear";
+    return "steady";
+}
+
+std::string fieldTrustWord(const CognitiveField& f) {
+    if (f.trust < 0.40) return "low";
+    if (f.trust > 0.70) return "high";
+    return "moderate";
 }
 
 // The base temperature comes from the substrate: curiosity and arousal open
@@ -364,7 +491,7 @@ void finalizeAttempt(Attempt& at, const std::unordered_set<std::string>& promptS
 
     // A reply that never names a prompt word does not answer the prompt.
     at.valid = passesGate(at.words) && (!needPrompt || promptHit > 0);
-    at.grammar = at.valid ? 1.0 : 0.0;
+    at.grammar = grammarScore(at.words);
 
     int content = 0, grounded = 0;
     for (const auto& w : at.words) {
@@ -480,6 +607,77 @@ bool buildClaimAttempt(const std::string& subject, const std::vector<int>& promp
     return true;
 }
 
+// A plain answer about the system's own state for "how are you": the mood
+// and the trust are read from the field the turn runs in. It is scored like
+// any drawn attempt, so the thought trace shows the same numbers.
+bool buildSelfReportAttempt(const CognitiveField& field, const std::vector<int>& promptIds,
+                            const std::vector<std::string>& tokens, int V,
+                            const std::unordered_set<std::string>& promptSet,
+                            const std::unordered_set<std::string>& derivedSet,
+                            const std::unordered_set<std::string>& groundedSet,
+                            bool needPrompt, bool needLink, Attempt& out) {
+    Model& model = Model::get();
+    Attempt at;
+    // The first clause names the prompt word, so the reply answers what was
+    // asked: "how everything is", "how i am doing", "how I feel".
+    at.words = {"you", "ask", "how"};
+    if (promptSet.count("everything")) {
+        at.words.push_back("everything");
+        at.words.push_back("is");
+    } else if (promptSet.count("things")) {
+        at.words.push_back("things");
+        at.words.push_back("are");
+    } else if (promptSet.count("life")) {
+        at.words.push_back("life");
+        at.words.push_back("is");
+    } else if (promptSet.count("doing")) {
+        at.words.push_back("i");
+        at.words.push_back("am");
+        at.words.push_back("doing");
+    } else if (promptSet.count("going")) {
+        at.words.push_back("it");
+        at.words.push_back("is");
+        at.words.push_back("going");
+    } else if (promptSet.count("it")) {
+        at.words.push_back("it");
+        at.words.push_back("is");
+    } else {
+        at.words.push_back("i");
+        at.words.push_back("feel");
+    }
+    at.words.insert(at.words.end(),
+                    {".", "i", "feel", fieldMood(field), ",", "and", "my", "trust", "is",
+                     fieldTrustWord(field), "."});
+    const int ctx = model.config().ctx > 0 ? model.config().ctx : 96;
+    std::vector<int> ids = promptIds;
+    double lpSum = 0.0;
+    int lpN = 0;
+    for (const auto& w : at.words) {
+        if ((int)ids.size() > ctx - 1)
+            ids.erase(ids.begin(), ids.begin() + ((int)ids.size() - (ctx - 1)));
+        std::vector<float> lg;
+        try { lg = model.logits(ids); } catch (...) { break; }
+        if ((int)lg.size() != V) break;
+        int id = -1;
+        for (int i = 0; i < V; ++i)
+            if (tokens[(std::size_t)i] == w) { id = i; break; }
+        if (id < 0) break;
+        double mx = (double)lg[0];
+        for (float v : lg) mx = std::max(mx, (double)v);
+        double Z = 0.0;
+        for (float v : lg) Z += std::exp((double)v - mx);
+        if (!(Z > 0.0) || !std::isfinite(Z)) break;
+        lpSum += (double)lg[(std::size_t)id] - mx - std::log(Z);
+        ++lpN;
+        ids.push_back(id);
+    }
+    at.lp = lpN > 0 ? lpSum / (double)lpN : -4.0;
+    at.lpNorm = clamp01((at.lp + 4.0) / 4.0);
+    finalizeAttempt(at, promptSet, derivedSet, groundedSet, needPrompt, needLink);
+    out = at;
+    return true;
+}
+
 // Draw one attempt from the decoder with the web and the substrate biasing
 // every step.
 Attempt drawAttempt(const std::vector<std::string>& tokens, int V, int unk, int eos,
@@ -569,6 +767,20 @@ Attempt drawAttempt(const std::vector<std::string>& tokens, int V, int unk, int 
             if (at.words.empty() && step == 0 && badStarts().count(t)) continue;
             if (!lastWord.empty() && det.count(t) && det.count(lastWord)) continue;
             if (!lastWord.empty() && det.count(lastWord) && isClippedEnding(t)) continue;
+            // Auxiliary and pronoun agreement: never draw "are been" or
+            // "you is" / "he are".
+            if (!lastWord.empty()) {
+                static const std::unordered_set<std::string> bePre = {
+                    "is", "are", "was", "were", "am", "be"
+                };
+                if (bePre.count(lastWord) && t == "been") continue;
+                if (lastWord == "i" && (t == "is" || t == "are")) continue;
+                if (lastWord == "you" && (t == "is" || t == "was")) continue;
+                if ((lastWord == "he" || lastWord == "she" || lastWord == "it") &&
+                    (t == "are" || t == "were")) continue;
+                if ((lastWord == "we" || lastWord == "they") &&
+                    (t == "is" || t == "was")) continue;
+            }
             double s = (double)lg[(std::size_t)id] + staticBias[(std::size_t)id];
             // The prompt words are in reach at the start of the reply. After
             // that the decoder leads, so the sentence stays fluent.
@@ -581,6 +793,13 @@ Attempt drawAttempt(const std::vector<std::string>& tokens, int V, int unk, int 
             if (flow) {
                 auto fl = flow->find(id);
                 if (fl != flow->end()) s += 0.6 * fl->second;
+            }
+            // A sentence that ends on "was not." / "is not." dangles.
+            if (isPunctToken(t) && at.words.size() >= 2 && lastWord == "not") {
+                static const std::unordered_set<std::string> bePre2 = {
+                    "is", "are", "was", "were", "am", "be", "been"
+                };
+                if (bePre2.count(at.words[at.words.size() - 2])) s -= 2.5;
             }
             // A definition question ("what is a cat?") reads best when a
             // linking verb follows the subject; the relation tokens in the
@@ -810,6 +1029,7 @@ std::string reply(const std::string& input, const CognitiveField& field,
         // ── 1. parse ─────────────────────────────────────────────────────
         std::vector<std::string> inWords = Model::words(input);
         if (inWords.empty()) return std::string();
+        const bool selfState = isSelfStateQuestion(inWords);
 
         static const std::unordered_set<std::string> stop = stopWords();
         std::vector<std::string> seeds;
@@ -825,6 +1045,19 @@ std::string reply(const std::string& input, const CognitiveField& field,
                 seedSet.insert(w);
                 seeds.push_back(w);
             }
+            // "how are you" has no content word. Rank the fallback so a
+            // pronoun subject comes first: the reply opens on "you", not on
+            // the question word or an auxiliary.
+            auto rank = [](const std::string& w) {
+                if (subjectPronouns().count(w)) return 0;
+                if (auxiliaries().count(w)) return 2;
+                if (whWords().count(w)) return 3;
+                return 1;
+            };
+            std::stable_sort(seeds.begin(), seeds.end(),
+                             [&](const std::string& a, const std::string& b) {
+                                 return rank(a) < rank(b);
+                             });
         }
         if (seeds.empty()) return std::string();
 
@@ -927,6 +1160,14 @@ std::string reply(const std::string& input, const CognitiveField& field,
                     addEvidence(fw.word, 0.45 * clamp01(fw.weight));
             }
         } catch (...) {}
+        // A question about the system's own state is grounded in the field:
+        // the words of the answer count as evidence of this turn.
+        if (selfState) {
+            addEvidence("feel", 1.0);
+            addEvidence("trust", 1.0);
+            addEvidence(fieldMood(field), 1.0);
+            addEvidence(fieldTrustWord(field), 1.0);
+        }
         // Words the web has tied to the prompt strongly enough to count as
         // grounded: the reply uses them to stay on topic.
         // Grounded topic words: the strongest few pieces of evidence, so a
@@ -1135,13 +1376,20 @@ std::string reply(const std::string& input, const CognitiveField& field,
         // solid web claim ("Cat is a pet."); it is scored like a drawn attempt.
         Attempt plan;
         bool havePlan = false;
-        if (needLink && openId >= 0) {
+        if (selfState) {
+            try {
+                havePlan = buildSelfReportAttempt(field, promptIds, tokens, V, promptSet,
+                                                  derivedSet, groundedSet, needPrompt,
+                                                  needLink, plan);
+            } catch (...) { havePlan = false; }
+        } else if (needLink && openId >= 0) {
             try {
                 havePlan = buildClaimAttempt(tokens[(std::size_t)openId], promptIds, tokens, V,
                                              promptSet, derivedSet, groundedSet, needPrompt,
                                              needLink, plan);
             } catch (...) { havePlan = false; }
         }
+        if (selfState) K = 0;  // no draws: the self-state sentence is the plan
 
         const std::uint64_t tick = (std::uint64_t)std::chrono::high_resolution_clock::now()
                                        .time_since_epoch().count();
@@ -1210,12 +1458,23 @@ std::string reply(const std::string& input, const CognitiveField& field,
         // Every token of the reply is grounded at its home in the 3D Perlin
         // world; the reply becomes the world's trail.
         std::vector<headspace::TokenGround> groundedNow;
+        std::size_t homeTokens = 0, webTied = 0;
+        std::unordered_set<std::string> homePlaces;
         try {
             headspace::World& hw = headspace::World::get();
             hw.commitReply(out);
             for (const auto& w : out) {
                 if (w.empty() || isPunctToken(w)) continue;
-                groundedNow.push_back(hw.ground(w));
+                const headspace::TokenGround g = hw.ground(w);
+                groundedNow.push_back(g);
+                if (!g.word.empty()) {
+                    ++homeTokens;
+                    homePlaces.insert(w + "@" + std::to_string((int)std::llround(g.x)) +
+                                      "," + std::to_string((int)std::llround(g.z)));
+                }
+                const int wid = model.idOf(w);
+                if (wid >= 0 && wid < V && scan[(std::size_t)wid].grounded) ++webTied;
+                else if (groundedSet.count(w)) ++webTied;
             }
         } catch (...) {}
 
@@ -1279,7 +1538,9 @@ std::string reply(const std::string& input, const CognitiveField& field,
 
             t = ThoughtStep{};
             t.step = "propose";
-            {
+            if (selfState) {
+                t.note = "self-state answer planned from the observed field (no draw)";
+            } else {
                 std::ostringstream n;
                 n << K << " attempts, " << relationTokensUsed.size()
                   << " relation tokens, coherence guard " << std::fixed
@@ -1293,13 +1554,21 @@ std::string reply(const std::string& input, const CognitiveField& field,
             t.step = "select";
             {
                 char buf[320];
-                std::snprintf(buf, sizeof(buf),
-                    "kept %s attempt of %d: score %.3f, lp %.3f, coverage %.2f, "
-                    "grounding %.2f, coherence %.2f, grammar %.2f, derived %.2f, "
-                    "contradictions %d",
-                    haveBest ? "best valid" : "best raw", K, kept.score, kept.lpNorm,
-                    kept.coverage, kept.grounding, kept.coherence, kept.grammar,
-                    kept.derived, kept.violations);
+                if (selfState)
+                    std::snprintf(buf, sizeof(buf),
+                        "kept the planned self-state sentence: score %.3f, lp %.3f, "
+                        "coverage %.2f, grounding %.2f, coherence %.2f, grammar %.2f, "
+                        "derived %.2f, contradictions %d",
+                        kept.score, kept.lpNorm, kept.coverage, kept.grounding,
+                        kept.coherence, kept.grammar, kept.derived, kept.violations);
+                else
+                    std::snprintf(buf, sizeof(buf),
+                        "kept %s attempt of %d: score %.3f, lp %.3f, coverage %.2f, "
+                        "grounding %.2f, coherence %.2f, grammar %.2f, derived %.2f, "
+                        "contradictions %d",
+                        haveBest ? "best valid" : "best raw", K, kept.score, kept.lpNorm,
+                        kept.coverage, kept.grounding, kept.coherence, kept.grammar,
+                        kept.derived, kept.violations);
                 t.note = buf;
             }
             thought.push_back(t);
@@ -1308,8 +1577,9 @@ std::string reply(const std::string& input, const CognitiveField& field,
             t.step = "commit";
             {
                 std::ostringstream n;
-                n << out.size() << " tokens grounded at " << groundedNow.size()
-                  << " headspace homes: \"" << text << "\"";
+                n << out.size() << " tokens: " << homeTokens << " with a headspace home ("
+                  << homePlaces.size() << " places), " << webTied << " grounded: \""
+                  << text << "\"";
                 t.note = n.str();
             }
             thought.push_back(t);
@@ -1327,6 +1597,8 @@ std::string reply(const std::string& input, const CognitiveField& field,
             g_last.last_coverage = kept.coverage;
             g_last.last_grounding = kept.grounding;
             g_last.last_coherence = kept.coherence;
+            g_last.last_grammar = kept.grammar;
+            g_last.last_text = text;
             g_last.last_grounded = groundedNow;
             g_last.last_relation_tokens = relationTokensUsed;
             g_last.last_tree_search = treeShape;
@@ -1339,16 +1611,26 @@ std::string reply(const std::string& input, const CognitiveField& field,
             g_last.scan_headspace_grounded = scanHomes;
             const bool keptPlan = havePlan && kept.words == plan.words;
             char buf[1280];
-            std::snprintf(buf, sizeof(buf),
-                          "kept the %s attempt of %d (score %.3f: lp %.2f cov %.2f ground %.2f "
-                          "coh %.2f grammar %.2f derived %.2f, %d contradictions); rel %zu "
-                          "tree %zu/%d plan %s%s; scan %zu/web %zu/home %zu; t=%.2f",
-                          keptAttempt ? "best valid" : "best raw", K, kept.score, kept.lpNorm,
-                          kept.coverage, kept.grounding, kept.coherence, kept.grammar,
-                          kept.derived, kept.violations, relationTokensUsed.size(),
-                          treeLines.size(), treePruned, havePlan ? "claim" : "none",
-                          keptPlan ? " (kept)" : "", (std::size_t)V, scanWebGrounded, scanHomes,
-                          z);
+            if (selfState)
+                std::snprintf(buf, sizeof(buf),
+                              "planned self-state reply from the observed field (score %.3f: "
+                              "lp %.2f cov %.2f ground %.2f coh %.2f grammar %.2f); scan "
+                              "%zu/web %zu/home %zu; t=%.2f",
+                              kept.score, kept.lpNorm, kept.coverage, kept.grounding,
+                              kept.coherence, kept.grammar, (std::size_t)V, scanWebGrounded,
+                              scanHomes, z);
+            else
+                std::snprintf(buf, sizeof(buf),
+                              "kept the %s attempt of %d (score %.3f: lp %.2f cov %.2f "
+                              "ground %.2f coh %.2f grammar %.2f derived %.2f, %d "
+                              "contradictions); rel %zu tree %zu/%d plan %s%s; scan %zu/web "
+                              "%zu/home %zu; t=%.2f",
+                              keptAttempt ? "best valid" : "best raw", K, kept.score,
+                              kept.lpNorm, kept.coverage, kept.grounding, kept.coherence,
+                              kept.grammar, kept.derived, kept.violations,
+                              relationTokensUsed.size(), treeLines.size(), treePruned,
+                              havePlan ? "claim" : "none", keptPlan ? " (kept)" : "",
+                              (std::size_t)V, scanWebGrounded, scanHomes, z);
             g_last.last_trace = buf;
         }
         return text;
@@ -1381,6 +1663,8 @@ Stats stats() {
     s.last_coverage = g_last.last_coverage;
     s.last_grounding = g_last.last_grounding;
     s.last_coherence = g_last.last_coherence;
+    s.last_grammar = g_last.last_grammar;
+    s.last_text = g_last.last_text;
     s.last_grounded = g_last.last_grounded;
     s.last_relation_tokens = g_last.last_relation_tokens;
     s.last_tree_search = g_last.last_tree_search;

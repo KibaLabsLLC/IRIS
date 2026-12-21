@@ -1,5 +1,6 @@
 #include "introspection.h"
 #include "hyperbrain.h"
+#include "palm_bridge.h"
 
 #include <algorithm>
 #include <cmath>
@@ -185,8 +186,20 @@ std::string Observer::afterReply(const std::string& prompt, const std::string& r
         : (double)seen.size() / (double)rt.size();
     const double length   = std::min(1.0, (double)rt.size() / 8.0);
     const double shape    = 1.0 - std::min(1.0, std::fabs((double)rt.size() - 14.0) / 22.0);
-    const double quality  = std::max(0.0, std::min(1.0,
+    double quality  = std::max(0.0, std::min(1.0,
         0.40 * overlap + 0.25 * variety + 0.20 * length + 0.15 * shape));
+    // The decoder measures the grammar of the reply it made. A reply that
+    // fails that check cannot read clear, whatever its word counts say.
+    double grammar = 1.0;
+    bool checkedByDecoder = false;
+    try {
+        const palmbridge::Stats ps = palmbridge::stats();
+        if (ps.ready && !ps.last_text.empty() && ps.last_text == reply) {
+            grammar = ps.last_grammar;
+            checkedByDecoder = true;
+            quality *= 0.5 + 0.5 * grammar;
+        }
+    } catch (...) {}
 
     const double predicted = trust_;
     trust_ = 0.90 * trust_ + 0.10 * quality;
@@ -195,7 +208,11 @@ std::string Observer::afterReply(const std::string& prompt, const std::string& r
 
     std::ostringstream note;
     note << "I answered in " << rt.size() << " words; " << on_prompt
-         << " of the prompt's words stayed in it. It read "
+         << " of the prompt's words stayed in it.";
+    if (checkedByDecoder)
+        note << " The decoder grammar check scored it " << std::fixed
+             << std::setprecision(2) << grammar << ".";
+    note << " It read "
          << (quality > 0.60 ? "clear" : quality > 0.35 ? "plain" : "thin")
          << " (quality " << std::fixed << std::setprecision(2) << quality
          << ", calibration " << calibration_ << ").";

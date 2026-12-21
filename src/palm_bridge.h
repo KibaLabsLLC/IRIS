@@ -53,6 +53,7 @@ struct Stats {
     double last_coverage = 0.0;  // share of prompt words the reply names
     double last_grounding = 0.0; // share of reply content words the web grounds
     double last_coherence = 0.0; // share of reply content words tied to the topic
+    double last_grammar = 0.0;   // grammar score of the kept attempt (1 = clean)
     // The reply's tokens, each grounded at its home in the 3D Perlin world.
     std::vector<headspace::TokenGround> last_grounded;
     // Relation tokens written into the decoder context before the subject,
@@ -63,6 +64,7 @@ struct Stats {
     std::vector<std::string> last_tree;
     std::vector<std::string> last_derived;
     std::string last_trace;   // one line: why the kept attempt was kept
+    std::string last_text;    // the reply text the numbers above belong to
     // The ordered steps of the last reply: parse, retrieve, scan, propose,
     // select, commit. Each note holds the numbers that step worked with.
     std::vector<ThoughtStep> last_thought;

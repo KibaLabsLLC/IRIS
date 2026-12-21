@@ -277,6 +277,7 @@ HttpResponse AGI_API::handle_chat(const HttpRequest& req) {
              << ",\"coverage\":" << ps.last_coverage
              << ",\"grounding\":" << ps.last_grounding
              << ",\"coherence\":" << ps.last_coherence
+             << ",\"grammar\":" << ps.last_grammar
              << ",\"violations\":" << ps.last_violations
              << ",\"web_nodes\":" << ps.web_nodes
              << ",\"web_edges\":" << ps.web_edges

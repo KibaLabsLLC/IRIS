@@ -10298,7 +10298,9 @@ string generateResponse(const string& input) {
               << ", embeddings " << token_concept_embedding_map.size()
               << ", bigram heads " << bigram_counts.size()
               << ", scan " << ps.scan_tokens << " tokens (" << ps.scan_web_grounded
-              << " web, " << ps.scan_headspace_grounded << " homes)";
+              << " web, " << ps.scan_headspace_grounded << " homes)"
+              << ", grammar " << std::fixed << std::setprecision(2) << ps.last_grammar
+              << (ps.last_valid ? " (valid)" : " (invalid)");
         const string note = iris::Observer::get().observeThought(thought.str(), state.str());
         S.internal_thoughts.push_back("thought: " + note);
         if(S.internal_thoughts.size() > 10) S.internal_thoughts.erase(S.internal_thoughts.begin());
