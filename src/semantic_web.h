@@ -66,6 +66,13 @@ public:
     // Learn from a user text: new nodes, new pattern triples.
     void learn(const std::string& text);
 
+    // Preload every token of a vocabulary as a node, even when the corpus
+    // never used it. Returns the number of new nodes.
+    std::size_t preload(const std::vector<std::string>& tokens);
+
+    // True when the word is a node of the web.
+    bool contains(const std::string& word) const;
+
     // Personalised PageRank from the seed words over the typed graph.
     // Returns reached words with their mass, strongest first.
     std::vector<std::pair<std::string, double>>

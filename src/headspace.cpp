@@ -131,6 +131,7 @@ World::World() = default;
 void World::setSeed(std::uint64_t seed) {
     std::lock_guard<std::recursive_mutex> lk(mu_);
     seed_ = seed;
+    marks_dirty_ = true;
 }
 
 std::uint64_t World::seed() const {
@@ -173,7 +174,13 @@ double World::height(double x, double z) const {
     return heightLocked(x, z);
 }
 
-TokenGround World::groundLocked(const std::string& raw) const {
+void World::refreshPreloadedLocked() const {
+    if (!marks_dirty_) return;
+    for (auto& kv : marks_) kv.second = groundRawLocked(kv.first);
+    marks_dirty_ = false;
+}
+
+TokenGround World::groundRawLocked(const std::string& raw) const {
     const std::string word = normalizeWord(raw);
     const std::uint64_t h = fnv1a(word);
     const double a = (double)(h & 0xFFFFFFULL) / 16777216.0;           // 0..1
@@ -194,9 +201,34 @@ TokenGround World::groundLocked(const std::string& raw) const {
     return g;
 }
 
+TokenGround World::groundLocked(const std::string& word) const {
+    const std::string key = normalizeWord(word);
+    if (marks_dirty_) refreshPreloadedLocked();
+    auto it = marks_.find(key);
+    if (it != marks_.end()) return it->second;
+    return groundRawLocked(key);
+}
+
 TokenGround World::ground(const std::string& word) const {
     std::lock_guard<std::recursive_mutex> lk(mu_);
     return groundLocked(word);
+}
+
+std::size_t World::preload(const std::vector<std::string>& words) {
+    std::lock_guard<std::recursive_mutex> lk(mu_);
+    if (marks_dirty_) refreshPreloadedLocked();
+    for (const auto& raw : words) {
+        const std::string w = normalizeWord(raw);
+        if (w.empty() || marks_.find(w) != marks_.end()) continue;
+        const TokenGround g = groundRawLocked(w);
+        if (!g.word.empty()) marks_.emplace(w, g);
+    }
+    return marks_.size();
+}
+
+std::size_t World::preloadedCount() const {
+    std::lock_guard<std::recursive_mutex> lk(mu_);
+    return marks_.size();
 }
 
 void World::moveTo(double x, double z) {
@@ -221,6 +253,7 @@ bool World::terraform(double x, double z, double radius, double delta) {
     e.delta = delta;
     if (edits_.size() >= 128) edits_.erase(edits_.begin());
     edits_.push_back(e);
+    marks_dirty_ = true;
     return true;
 }
 
@@ -260,6 +293,7 @@ void World::reset() {
     trail_.clear();
     trail_words_.clear();
     visited_.clear();
+    marks_dirty_ = true;
 }
 
 void World::commitReply(const std::vector<std::string>& words) {
@@ -364,6 +398,8 @@ Snapshot World::snapshot() const {
     s.trail = trail_;
     s.focus_words = focusWordsLocked();
     s.nearby = nearby(px_, pz_, 14.0, 10);
+    if (marks_dirty_) refreshPreloadedLocked();
+    s.preloaded_tokens = marks_.size();
     s.heights.resize((std::size_t)kGrid * (std::size_t)kGrid);
     double lo = 1e9, hi = -1e9;
     for (int j = 0; j < kGrid; ++j) {

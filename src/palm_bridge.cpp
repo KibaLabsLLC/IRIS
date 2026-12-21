@@ -54,9 +54,36 @@ std::function<void(const std::string&)> g_log;
 Stats g_last;
 double g_boot_seconds = 0.0;
 
-// Coherence guard: logit penalty for a content word that joins neither the
-// topic nor the anchored content word before it.
-constexpr double kCoherencePenalty = 3.0;
+// Tuning for the reply loop; setTuning / tuning expose it to the bench.
+std::mutex g_tuning_mu;
+Tuning g_tuning;
+
+// Preload state: every decoder token is put in the semantic web and grounded
+// on the Perlin island once, before the first reply.
+std::mutex g_preload_mu;
+bool g_preloaded = false;
+std::size_t g_preloaded_tokens = 0;
+std::size_t g_preload_web_added = 0;
+std::size_t g_preload_headspace = 0;
+
+void ensurePreloaded(Model& model) {
+    std::lock_guard<std::mutex> lk(g_preload_mu);
+    if (g_preloaded) return;
+    const int V = model.vocabSize();
+    std::vector<std::string> words;
+    words.reserve((std::size_t)std::max(0, V));
+    for (int id = 0; id < V; ++id) {
+        std::string w;
+        try { w = model.tokenOf(id); } catch (...) {}
+        if (w.empty() || w.front() == '<') continue;  // special tags stay out
+        words.push_back(w);
+    }
+    if (words.empty()) return;
+    try { g_preload_web_added = Web::get().preload(words); } catch (...) {}
+    try { g_preload_headspace = headspace::World::get().preload(words); } catch (...) {}
+    g_preloaded_tokens = words.size();
+    g_preloaded = true;
+}
 
 // Joins the trainer on shutdown, before the globals above are destroyed.
 struct JoinOnExit {
@@ -238,6 +265,20 @@ std::string joinWords(const std::vector<std::string>& words) {
     }
     return out;
 }
+
+// One row of the all-token scan: a decoder token checked against the web and
+// the Perlin headspace in one pass, before the reply is drawn.
+struct ScanRow {
+    bool topic = false;      // in the prompt, a derived fact or the grounded set
+    bool linked = false;     // web neighbour of a topic word
+    bool inWeb = false;      // holds a node in the semantic web
+    bool content = false;
+    bool hasHome = false;    // holds a home on the Perlin island
+    bool grounded = false;   // web tie and an island home
+    double evidence = 0.0;
+    double linkWeight = 0.0;
+    double height = 0.0;
+};
 
 // One sampled attempt.
 struct Attempt {
@@ -445,6 +486,7 @@ Attempt drawAttempt(const std::vector<std::string>& tokens, int V, int unk, int 
                     int userTag, int irisTag, const std::vector<int>& promptIds,
                     const std::vector<int>& answerIds, int openId,
                     const std::vector<double>& staticBias,
+                    const std::vector<ScanRow>& scan, const Tuning& tun,
                     const std::unordered_set<std::string>& promptSet,
                     const std::unordered_set<std::string>& derivedSet,
                     const std::unordered_set<std::string>& groundedSet, bool needPrompt,
@@ -459,6 +501,8 @@ Attempt drawAttempt(const std::vector<std::string>& tokens, int V, int unk, int 
 
     std::unordered_map<int, int> used;
     std::unordered_set<std::string> seenTri;
+    std::unordered_set<std::string> seenQuad;
+    std::unordered_map<int, float> prevProb;  // look-back: last step's top distribution
     double lpSum = 0.0;
     int lpN = 0;
 
@@ -546,13 +590,17 @@ Attempt drawAttempt(const std::vector<std::string>& tokens, int V, int unk, int 
                 if (linkWords.count(t)) s += 4.0;
             }
             // Coherence guard: content words stay on the topic or follow the
-            // anchored content word before them.
-            if (coherencePenalty > 0.0 && isContentWord(t)) {
+            // anchored content word before them. In hard mode an ungrounded
+            // content word is never drawn.
+            if ((coherencePenalty > 0.0 || tun.coherenceHard) && isContentWord(t)) {
                 const bool topic = promptSet.count(t) || derivedSet.count(t) ||
                                    groundedSet.count(t);
                 const bool linked = lastAnchored && !lastContent.empty() &&
                                     webLinks(lastContent).count(t) != 0;
-                if (!topic && !linked) s -= coherencePenalty;
+                if (!topic && !linked) {
+                    if (tun.coherenceHard) continue;
+                    s -= coherencePenalty;
+                }
             }
             auto uit = used.find(id);
             if (uit != used.end() && !glue.count(t)) {
@@ -560,12 +608,18 @@ Attempt drawAttempt(const std::vector<std::string>& tokens, int V, int unk, int 
                 if (uit->second >= 1) continue;
                 s -= 5.0;
             } else if (uit != used.end()) {
-                s -= 1.2 * (double)uit->second;
+                s -= tun.glueRepeatPenalty * (double)uit->second;
             }
             if (at.words.size() >= 2) {
                 std::string key = std::to_string(ids[ids.size() - 2]) + "," +
                                   std::to_string(ids[ids.size() - 1]) + "," + std::to_string(id);
                 if (seenTri.count(key)) s -= 5.0;
+            }
+            if (tun.fourgramPenalty > 0.0 && ids.size() >= 3) {
+                std::string qkey = std::to_string(ids[ids.size() - 3]) + "," +
+                                   std::to_string(ids[ids.size() - 2]) + "," +
+                                   std::to_string(ids[ids.size() - 1]) + "," + std::to_string(id);
+                if (seenQuad.count(qkey)) s -= tun.fourgramPenalty;
             }
             cand.emplace_back(s, id);
         }
@@ -587,6 +641,38 @@ Attempt drawAttempt(const std::vector<std::string>& tokens, int V, int unk, int 
         }
         if (!(Z > 0.0) || !std::isfinite(Z)) break;
 
+        // Look-back decoding (Lu et al. 2023, simplified): when this step's
+        // distribution moves far from the previous step (KL), tokens whose
+        // probability rose the most are penalised, so the reply does not
+        // drift to a new subject.
+        if (tun.lookback > 0.0 && !prevProb.empty()) {
+            double kl = 0.0;
+            for (std::size_t i = 0; i < topN; ++i) {
+                const double pc = row[i] / Z;
+                const auto pi = prevProb.find(cand[i].second);
+                const double pp = pi != prevProb.end() ? (double)pi->second : 1e-4;
+                kl += pc * std::log(pc / pp);
+            }
+            if (kl > tun.lookbackThreshold) {
+                const double z0 = Z;
+                Z = 0.0;
+                for (std::size_t i = 0; i < topN; ++i) {
+                    const double pc = row[i] / z0;
+                    const auto pi = prevProb.find(cand[i].second);
+                    const double pp = pi != prevProb.end() ? (double)pi->second : 1e-4;
+                    const double rise = std::max(0.0, pc - pp);
+                    row[i] *= std::exp(-tun.lookback * 10.0 * rise);
+                    Z += row[i];
+                }
+            }
+        }
+        {
+            std::unordered_map<int, float> curProb;
+            for (std::size_t i = 0; i < topN; ++i)
+                curProb[cand[i].second] = (float)(row[i] / Z);
+            prevProb.swap(curProb);
+        }
+
         std::uniform_real_distribution<double> u(0.0, 1.0);
         double r = u(rng) * Z;
         std::size_t pick = topN - 1;
@@ -607,6 +693,12 @@ Attempt drawAttempt(const std::vector<std::string>& tokens, int V, int unk, int 
             std::string key = std::to_string(ids[ids.size() - 2]) + "," +
                               std::to_string(ids[ids.size() - 1]) + "," + std::to_string(id);
             seenTri.insert(key);
+        }
+        if (ids.size() >= 3) {
+            std::string qkey = std::to_string(ids[ids.size() - 3]) + "," +
+                               std::to_string(ids[ids.size() - 2]) + "," +
+                               std::to_string(ids[ids.size() - 1]) + "," + std::to_string(id);
+            seenQuad.insert(qkey);
         }
         at.words.push_back(t);
         if (isContentWord(t)) {
@@ -674,10 +766,18 @@ void boot(const std::vector<std::vector<std::string>>& sentences,
                 std::to_string(ms.loss) + ", steps " + std::to_string(ms.steps) +
                 ", " + std::to_string((int)ms.seconds) + " s");
 
+        // Preload every decoder token into the semantic web and the 3D Perlin
+        // headspace once, before the first reply.
+        ensurePreloaded(Model::get());
+        logLine("palm bridge: preloaded all tokens — " + std::to_string(g_preloaded_tokens) +
+                " tokens, " + std::to_string(g_preload_web_added) + " new web nodes, " +
+                std::to_string(g_preload_headspace) + " headspace homes");
+
         {
             std::lock_guard<std::mutex> sl(g_stats_mu);
             g_last.ready = Model::get().ready();
             g_last.web_built = ws.built;
+            g_last.preloaded_tokens = g_preloaded_tokens;
         }
         g_boot_seconds = std::chrono::duration<double>(Clock::now() - t0).count();
         g_stop.store(false);
@@ -705,6 +805,7 @@ std::string reply(const std::string& input, const CognitiveField& field,
         Web& web = Web::get();
         const int V = model.vocabSize();
         if (V <= 0) return std::string();
+        ensurePreloaded(model);
 
         // ── 1. parse ─────────────────────────────────────────────────────
         std::vector<std::string> inWords = Model::words(input);
@@ -948,13 +1049,70 @@ std::string reply(const std::string& input, const CognitiveField& field,
         for (int id = 0; id < V; ++id) {
             try { tokens[(std::size_t)id] = model.tokenOf(id); } catch (...) {}
         }
+
+        // ── 3a. scan: process all tokens at once ───────────────────────────
+        // Every decoder token is checked in one pass: does it hold a web node,
+        // is it tied to the topic by the web, and where is its home on the
+        // Perlin island? The drawing loop reads this table, so no token is
+        // looked up in the web or the headspace one at a time.
+        std::unordered_map<std::string, double> anchorLinks;
+        {
+            auto markLinks = [&](const std::string& a) {
+                try {
+                    for (const auto& nb : web.neighbours(a, 24)) {
+                        if (nb.second < 0.25) continue;
+                        auto it = anchorLinks.find(nb.first);
+                        if (it == anchorLinks.end() || nb.second > it->second)
+                            anchorLinks[nb.first] = nb.second;
+                    }
+                } catch (...) {}
+            };
+            for (const auto& w : promptSet) markLinks(w);
+            for (const auto& w : derivedSet) markLinks(w);
+            for (const auto& w : groundedSet) markLinks(w);
+        }
+        std::vector<ScanRow> scan((std::size_t)V);
+        std::size_t scanWebGrounded = 0, scanHomes = 0;
+        headspace::World* hwPtr = nullptr;
+        try { hwPtr = &headspace::World::get(); } catch (...) {}
+        for (int id = 0; id < V; ++id) {
+            const std::string& t = tokens[(std::size_t)id];
+            ScanRow& r = scan[(std::size_t)id];
+            if (t.empty() || t.front() == '<') continue;
+            r.content = isContentWord(t);
+            try { r.inWeb = web.contains(t); } catch (...) {}
+            r.topic = promptSet.count(t) || derivedSet.count(t) || groundedSet.count(t);
+            const auto al = anchorLinks.find(t);
+            if (al != anchorLinks.end()) {
+                r.linked = true;
+                r.linkWeight = al->second;
+            }
+            const auto ev = evidence.find(t);
+            if (ev != evidence.end()) r.evidence = ev->second;
+            if (hwPtr) {
+                try {
+                    const headspace::TokenGround g = hwPtr->ground(t);
+                    r.hasHome = !g.word.empty();
+                    r.height = g.ground;
+                } catch (...) {}
+            }
+            r.grounded = r.inWeb && r.hasHome && (r.topic || r.linked || r.evidence >= 0.45);
+            if (r.grounded) ++scanWebGrounded;
+            if (r.hasHome) ++scanHomes;
+        }
         std::vector<double> staticBias((std::size_t)V, 0.0);
         for (int id = 0; id < V; ++id) {
-            const auto it = evidence.find(tokens[(std::size_t)id]);
-            if (it != evidence.end())
-                staticBias[(std::size_t)id] = clampd(biasScale * 1.6 * it->second, 0.0, 4.0);
-            if (promptSet.count(tokens[(std::size_t)id])) staticBias[(std::size_t)id] += biasScale * 1.5;
+            const ScanRow& r = scan[(std::size_t)id];
+            if (r.evidence > 0.0)
+                staticBias[(std::size_t)id] = clampd(biasScale * 1.6 * r.evidence, 0.0, 4.0);
+            if (promptSet.count(tokens[(std::size_t)id]))
+                staticBias[(std::size_t)id] += biasScale * 1.5;
+            // A token the web ties to a topic word starts with a light grounded
+            // bonus; this is the scan's grounding reaching the draw.
+            if (r.linked && r.content)
+                staticBias[(std::size_t)id] += biasScale * 0.35 * r.linkWeight;
         }
+        const Tuning tun = tuning();
 
         // Only a prompt word the decoder can write can be required in the reply.
         bool needPrompt = false;
@@ -1003,8 +1161,8 @@ std::string reply(const std::string& input, const CognitiveField& field,
             Attempt at = drawAttempt(tokens, V, model.unkId(), model.eosId(),
                                      model.userTagId(), model.irisTagId(), promptIds,
                                      answerIds, openId,
-                                     staticBias, promptSet, derivedSet, groundedSet, needPrompt,
-                                     needLink, kCoherencePenalty, T, rng, 12);
+                                     staticBias, scan, tun, promptSet, derivedSet, groundedSet,
+                                     needPrompt, needLink, tun.coherencePenalty, T, rng, 12);
             if (at.words.empty()) continue;
             if (!haveRaw || at.score > bestRaw.score) { bestRaw = at; haveRaw = true; }
             if (at.valid && at.violations == 0) {
@@ -1094,17 +1252,22 @@ std::string reply(const std::string& input, const CognitiveField& field,
             g_last.last_tree_search = treeShape;
             g_last.last_tree = treeLines;
             g_last.last_derived = derived;
+            g_last.preloaded_tokens = g_preloaded_tokens;
+            g_last.scan_tokens = (std::size_t)V;
+            g_last.scan_web_grounded = scanWebGrounded;
+            g_last.scan_headspace_grounded = scanHomes;
             const bool keptPlan = havePlan && kept.words == plan.words;
-            char buf[1024];
+            char buf[1280];
             std::snprintf(buf, sizeof(buf),
                           "kept the %s attempt of %d (score %.3f: lp %.2f cov %.2f ground %.2f "
                           "coh %.2f grammar %.2f derived %.2f, %d contradictions); rel %zu "
-                          "tree %zu/%d plan %s%s; t=%.2f",
+                          "tree %zu/%d plan %s%s; scan %zu/web %zu/home %zu; t=%.2f",
                           keptAttempt ? "best valid" : "best raw", K, kept.score, kept.lpNorm,
                           kept.coverage, kept.grounding, kept.coherence, kept.grammar,
                           kept.derived, kept.violations, relationTokensUsed.size(),
                           treeLines.size(), treePruned, havePlan ? "claim" : "none",
-                          keptPlan ? " (kept)" : "", z);
+                          keptPlan ? " (kept)" : "", (std::size_t)V, scanWebGrounded, scanHomes,
+                          z);
             g_last.last_trace = buf;
         }
         return text;
@@ -1143,7 +1306,21 @@ Stats stats() {
     s.last_tree = g_last.last_tree;
     s.last_derived = g_last.last_derived;
     s.last_trace = g_last.last_trace;
+    s.preloaded_tokens = g_last.preloaded_tokens;
+    s.scan_tokens = g_last.scan_tokens;
+    s.scan_web_grounded = g_last.scan_web_grounded;
+    s.scan_headspace_grounded = g_last.scan_headspace_grounded;
     return s;
+}
+
+void setTuning(const Tuning& t) {
+    std::lock_guard<std::mutex> lk(g_tuning_mu);
+    g_tuning = t;
+}
+
+Tuning tuning() {
+    std::lock_guard<std::mutex> lk(g_tuning_mu);
+    return g_tuning;
 }
 
 void save() {

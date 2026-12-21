@@ -46,6 +46,7 @@ struct Stats {
     long long steps = 0;
     long long tokens = 0;
     double seconds = 0.0;     // training time spent so far
+    double unlikelihood = 0.0;  // unlikelihood weight in use
 };
 
 class Model {
@@ -84,6 +85,12 @@ public:
     // One training step over a token sequence (predicts ids[i+1] from ids[..i]).
     // Returns the mean cross-entropy loss over the predicted positions.
     double trainStep(const std::vector<int>& ids, double lr = 0.002);
+
+    // Unlikelihood weight for training (Welleck et al. 2020): content tokens
+    // already in the context get a loss term that pushes their probability
+    // down. 0 turns it off; 0.2 to 1.0 is the useful range.
+    void setUnlikelihood(double alpha);
+    double unlikelihood() const;
 
     // Train on the sentences for at most `seconds` seconds, then save.
     void trainMore(const std::vector<std::vector<std::string>>& sentences,

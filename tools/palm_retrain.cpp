@@ -8,7 +8,7 @@
 // Usage:
 //   palm_retrain [--model model/palm.bin] [--seconds 240] [--lr 0.0015]
 //                [--seed 7] [--save-every 20] [--out FILE]
-//                [--scratch] [--lr-min 0.0002]
+//                [--scratch] [--lr-min 0.0002] [--unlikelihood 0.5]
 //
 // --scratch ignores --model: the vocabulary is rebuilt from the corpus and the
 // weights start at random. With --lr-min the learning rate falls on a cosine
@@ -53,6 +53,7 @@ int main(int argc, char** argv) {
         if (a == "--scratch" || a == "--scratch=1" || a == "--scratch=true") scratch = true;
     }
     const double lrMin = std::atof(argVal(argc, argv, "--lr-min", "0").c_str());
+    const double ul = std::atof(argVal(argc, argv, "--unlikelihood", "0").c_str());
 
     palm::Model& model = palm::Model::get();
     auto log = [](const std::string& s) { std::printf("[corpus] %s\n", s.c_str()); };
@@ -63,10 +64,12 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "palm_retrain: cannot load %s\n", inPath.c_str());
         return 1;
     }
+    model.setUnlikelihood(ul);
     const auto ms0 = model.stats();
-    std::printf("palm_retrain: %s %s steps=%lld loss=%.4f vocab=%d lr=%.4f lr_min=%.4f seconds=%.0f\n",
+    std::printf("palm_retrain: %s %s steps=%lld loss=%.4f vocab=%d lr=%.4f lr_min=%.4f "
+                "unlikelihood=%.2f seconds=%.0f\n",
                 scratch ? "scratch" : "model", scratch ? "(random init)" : inPath.c_str(),
-                ms0.steps, ms0.loss, ms0.vocab, lr, lrMin, seconds);
+                ms0.steps, ms0.loss, ms0.vocab, lr, lrMin, ul, seconds);
     std::fflush(stdout);
     const int unk = model.unkId();
     const int eos = model.eosId();

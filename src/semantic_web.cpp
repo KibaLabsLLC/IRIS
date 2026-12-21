@@ -974,6 +974,29 @@ void Web::learn(const std::string& text) {
     d.built = true;
 }
 
+std::size_t Web::preload(const std::vector<std::string>& tokens) {
+    auto& d = impl();
+    std::lock_guard<std::mutex> lock(d.mu);
+    std::size_t added = 0;
+    for (const auto& tok : tokens) {
+        if (tok.empty() || tok[0] == '<') continue;  // special tags stay out
+        if (d.ids.find(tok) != d.ids.end()) continue;
+        if (d.names.size() >= 120000) break;
+        const int id = (int)d.names.size();
+        d.ids.emplace(tok, id);
+        d.names.push_back(tok);
+        d.uni.push_back(0);
+        ++added;
+    }
+    return added;
+}
+
+bool Web::contains(const std::string& word) const {
+    auto& d = impl();
+    std::lock_guard<std::mutex> lock(d.mu);
+    return d.ids.find(word) != d.ids.end() || d.ids.find(stem(word)) != d.ids.end();
+}
+
 std::vector<std::pair<std::string, double>>
 Web::spread(const std::vector<std::string>& seeds, int steps, int topK) const {
     auto& d = impl();

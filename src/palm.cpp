@@ -30,6 +30,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -64,6 +65,23 @@ std::string lower(std::string s) {
 inline bool isWordByte(unsigned char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
            c == '\'' || c >= 0x80;
+}
+
+// Function words that may repeat naturally; the unlikelihood term leaves them
+// alone and penalises only content words.
+bool glueToken(const std::string& w) {
+    static const std::unordered_set<std::string> stop = {
+        "the", "a", "an", "of", "to", "in", "on", "at", "for", "and", "or", "but",
+        "is", "are", "was", "were", "be", "been", "being", "am", "that", "this",
+        "these", "those", "it", "its", "he", "she", "they", "them", "we", "us",
+        "you", "i", "his", "her", "their", "our", "my", "your", "me", "as",
+        "with", "by", "from", "not", "no", "so", "if", "then", "than", "there",
+        "here", "which", "who", "whom", "whose", "what", "when", "where", "why",
+        "how", "can", "could", "will", "would", "may", "might", "must", "shall",
+        "should", "do", "does", "did", "done", "have", "has", "had", "into", "about",
+        "over", "after", "before", ".", ",", "!", "?", ";", ":", "'", "\""
+    };
+    return stop.count(w) != 0;
 }
 
 // Tokenize one string into lower-case words and single punctuation marks.
@@ -245,6 +263,7 @@ struct Model::Impl {
     bool ready = false, trained = false, loaded = false;
     long long steps = 0, tokens = 0, t_adam = 0;
     double loss = 0.0, ptime = 0.0;
+    double ul_alpha = 0.0;  // unlikelihood weight; 0 = plain cross-entropy
     double first_loss = 0.0;
     bool have_first_loss = false;
 
@@ -561,9 +580,40 @@ struct Model::Impl {
             const float* xr = xfdata + (std::size_t)p * D;
             const float* pr = &probs[(std::size_t)p * V];
             float* dxrow = &dxf[(std::size_t)p * D];
+            // Unlikelihood (Welleck et al. 2020): prior content tokens in the
+            // context are negative candidates. The gradient of
+            // -alpha * log(1 - p_c) w.r.t. logits is alpha * k_c * (e_c - p),
+            // with k_c = p_c / (1 - p_c). At most 8 candidates, newest first.
+            int cand[8];
+            float kk[8];
+            int nc = 0;
+            float sumK = 0.0f;
+            if (ul_alpha > 0.0) {
+                for (int q = p; q >= 0 && nc < 8; --q) {
+                    const int c = ids[(std::size_t)q];
+                    if (c <= 4 || c == target) continue;
+                    bool dup = false;
+                    for (int z = 0; z < nc; ++z) if (cand[z] == c) { dup = true; break; }
+                    if (dup) continue;
+                    if (glueToken(vocab[(std::size_t)c])) continue;
+                    const float pc = pr[c];
+                    if (pc >= 0.999f) continue;
+                    cand[nc] = c;
+                    kk[nc] = pc / (1.0f - pc);
+                    sumK += kk[nc];
+                    ++nc;
+                }
+            }
             for (int v = 0; v < V; ++v) {
                 float dv = pr[v];
                 if (v == target) dv -= 1.0f;
+                if (nc > 0) {
+                    float bonus = 0.0f;
+                    for (int z = 0; z < nc; ++z) {
+                        if (cand[z] == v) { bonus = kk[z]; break; }
+                    }
+                    dv += (float)ul_alpha * (bonus - pr[v] * sumK);
+                }
                 dv *= gl * scale;
                 if (dv == 0.0f) continue;
                 const float* erow = E + (std::size_t)v * D;
@@ -959,6 +1009,18 @@ double Model::trainStep(const std::vector<int>& ids, double lr) {
     return m.stepLocked(ids, lr);
 }
 
+void Model::setUnlikelihood(double alpha) {
+    auto& m = *impl_;
+    std::lock_guard<std::mutex> lock(m.mu);
+    m.ul_alpha = std::max(0.0, std::min(2.0, alpha));
+}
+
+double Model::unlikelihood() const {
+    auto& m = *impl_;
+    std::lock_guard<std::mutex> lock(m.mu);
+    return m.ul_alpha;
+}
+
 void Model::trainMore(const std::vector<std::vector<std::string>>& sentences, double seconds,
                       const std::function<void(const std::string&)>& log) {
     auto& m = *impl_;
@@ -1139,6 +1201,7 @@ Stats Model::stats() const {
     s.steps = m.steps;
     s.tokens = m.tokens;
     s.seconds = m.ptime;
+    s.unlikelihood = m.ul_alpha;
     return s;
 }
 

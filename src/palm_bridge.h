@@ -57,7 +57,26 @@ struct Stats {
     std::vector<std::string> last_tree;
     std::vector<std::string> last_derived;
     std::string last_trace;   // one line: why the kept attempt was kept
+    // The all-token scan: every decoder token is checked against the web and
+    // the Perlin headspace before the reply is drawn.
+    std::size_t preloaded_tokens = 0;       // tokens with a web node and a home
+    std::size_t scan_tokens = 0;           // tokens scored in the last scan
+    std::size_t scan_web_grounded = 0;     // tokens tied to the topic by the web
+    std::size_t scan_headspace_grounded = 0;  // tokens grounded on the island
 };
+
+// Decoding knobs for the reply loop, so tools/reply_bench.cpp can measure
+// fixes without a rebuild.
+struct Tuning {
+    double coherencePenalty = 6.0;    // logit penalty for an off-topic content word
+    bool coherenceHard = false;       // never draw an off-topic content word
+    double glueRepeatPenalty = 1.2;   // per-repeat cost for a glue word
+    double fourgramPenalty = 4.0;     // cost for repeating a 4-gram of the reply
+    double lookback = 0.0;            // drift penalty from the previous step (0 = off)
+    double lookbackThreshold = 0.0;   // only penalise drift when step KL exceeds this
+};
+void setTuning(const Tuning& t);
+Tuning tuning();
 
 // Boot the semantic web and the decoder on the corpus sentences. Trains the
 // decoder inside a time budget, then keeps training it in a background

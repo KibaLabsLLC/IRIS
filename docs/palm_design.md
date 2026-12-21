@@ -599,6 +599,72 @@ pins, nearby, focus words, the trail and reset.
 
 ---
 
+## 10. All-token preload, scan, unlikelihood and decoding fixes
+
+### 10.1 What was built
+
+- **Web preload.** `Web::preload(tokens)` adds every decoder vocabulary token as a node
+  when it is missing; `Web::contains(word)` reports node membership. All 4,091 word
+  tokens of the dialogue model were already nodes (they come from the corpus), so this
+  adds 0 nodes. Boot logs the preload counts.
+- **Headspace preload.** `World::preload(words)` grounds every vocabulary token on the
+  Perlin island and keeps the table as a cache; `preloadedCount()` and the snapshot
+  field `preloaded_tokens` report it, and `ground()` returns the cached home. Terraform,
+  re-seeding and reset mark the cache dirty and refresh heights on the next lookup, so a
+  preloaded home still matches the current terrain (checked by `headspace_check`). All
+  4,091 word tokens hold a home.
+- **All-token scan.** In `reply()` one pass over all V = 4,096 vocabulary slots builds
+  `ScanRow` per token: web node, topic membership (prompt, derived, grounded set), web
+  neighbour of a topic word with its link weight, evidence weight, headspace home and
+  terrain height. Tokens grounded by both the web and the island get a start bonus
+  `biasScale × 0.35 × linkWeight`. The trace reports `scan 4096/web 64/home 4091`; the
+  `/api/chat` reply still returns the grounded trail.
+- **Tuning.** `palm_bridge.h` has a `Tuning` struct with defaults: coherence penalty 6.0,
+  hard coherence off, glue repeat 1.2, four-gram penalty 4.0, look-back off. The bench
+  exposes `--coh`, `--hard`, `--glue`, `--fourgram`, `--lookback`, `--lb-threshold` and
+  prints the active tuning. The guard penalty was raised from 3.0 to 6.0 after the sweep
+  below; the hard mode (`--hard 1`) skips an off-topic content word instead of penalising
+  it and gave the same bench result. `Stats` now carries `preloaded_tokens`, `scan_tokens`,
+  `scan_web_grounded` and `scan_headspace_grounded`.
+- **Unlikelihood training.** `palm.cpp` adds the Welleck et al. (2020) term to the
+  gradient: prior content tokens in the context (glue words skipped, at most 8 unique,
+  newest first) get `−α·log(1 − p_c)`; the logit gradient is `α·k_c·(e_c − p)` with
+  `k_c = p_c/(1 − p_c)`. `Model::setUnlikelihood(alpha)` (clamped 0..2) sets it and
+  `palm_retrain --unlikelihood ALPHA` exposes it. `Stats.unlikelihood` reports the value.
+
+### 10.2 Measured results
+
+24 fixed prompts, 3 fixed seeds each, `model/palm.bin` (390,173 steps). The base row is
+with the new loop (preload, scan, penalty 6.0):
+
+| run | coherence | grounding | lp | length | coverage | quality |
+|---|---:|---:|---:|---:|---:|---:|
+| base model, new loop | 1.000 | 0.637 | 0.746 | 11.93 | 0.991 | 0.866 |
+| base model, old penalty 3.0 + scan | 0.816 | 0.553 | 0.732 | 11.57 | 0.986 | 0.833 |
+| penalty 4.0 | 0.986 | 0.594 | 0.744 | 11.89 | 0.995 | 0.857 |
+| penalty 5.0 | 0.995 | 0.642 | 0.740 | 11.88 | 0.991 | 0.864 |
+| hard coherence gate | 1.000 | 0.637 | 0.746 | 11.93 | 0.991 | 0.866 |
+| four-gram 8.0 + glue 2.0 (at penalty 6.0) | 1.000 | 0.649 | 0.732 | 12.06 | 0.995 | 0.862 |
+| look-back 0.5 | 0.833 | 0.621 | 0.538 | 11.24 | 0.984 | 0.770 |
+
+Unlikelihood warm-start runs from the base model (120 s, learning rate 0.001 → 0.0002,
+about 9,500 steps each) on the same bench with penalty 6.0:
+
+| α | total steps | coherence | grounding | lp | quality |
+|---:|---:|---:|---:|---:|---:|
+| 0 (control) | 399,702 | 1.000 | 0.586 | 0.750 | 0.861 |
+| 0.25 | 399,880 | 1.000 | 0.547 | 0.756 | 0.858 |
+| 0.5 | 399,436 | 0.995 | 0.536 | 0.758 | 0.856 |
+| 1.0 | 399,842 | 1.000 | 0.533 | 0.762 | 0.855 |
+
+Unlikelihood lifted `lp` over the control (0.750 → 0.762 at α = 1.0) and kept coverage at
+1.000 at α = 0.5, but lowered grounding and the bridge score, so the base model stays
+installed. The bench mean of coherence is 1.000; a single unfixed run can still differ
+(the offline check drew one reply with coherence 0.50). `tools/reply_bench_baseline.txt`
+is updated to the new base row.
+
+---
+
 ## References
 
 PaLM: <https://jmlr.org/papers/volume24/22-1144/22-1144.pdf> ·

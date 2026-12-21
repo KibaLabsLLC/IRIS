@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace iris {
@@ -80,6 +81,7 @@ struct Snapshot {
     std::vector<Nearby> nearby;
     std::vector<FocusWord> focus_words;
     std::vector<TokenGround> trail;  // the last reply's tokens, in order
+    std::size_t preloaded_tokens = 0;  // whole vocabulary with a home
 };
 
 class World {
@@ -106,6 +108,12 @@ public:
     // Place a word in the world. The home point is a deterministic function of
     // the word, so the same word always grounds at the same place.
     TokenGround ground(const std::string& word) const;
+
+    // Preload a whole vocabulary: give every token its home on the island and
+    // keep the table, so the reply loop can ground all tokens at once.
+    // Returns the number of tokens that hold a home.
+    std::size_t preload(const std::vector<std::string>& words);
+    std::size_t preloadedCount() const;
 
     // Headspace interactions.
     void moveTo(double x, double z);
@@ -135,7 +143,9 @@ private:
     World(const World&) = delete;
     World& operator=(const World&) = delete;
 
+    TokenGround groundRawLocked(const std::string& word) const;
     TokenGround groundLocked(const std::string& word) const;
+    void refreshPreloadedLocked() const;
     double heightLocked(double x, double z) const;
     double noiseLocked(double x, double z) const;
     std::vector<FocusWord> focusWordsLocked() const;
@@ -150,6 +160,8 @@ private:
     std::vector<TokenGround> trail_;
     std::vector<std::string> trail_words_;
     std::vector<std::string> visited_;
+    mutable std::unordered_map<std::string, TokenGround> marks_;
+    mutable bool marks_dirty_ = false;
 };
 
 // Lower-case a word and keep only letters, digits and apostrophes; used for

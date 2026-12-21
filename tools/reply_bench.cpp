@@ -6,6 +6,9 @@
 //       obj/seed_modern.o obj/seed_book.o obj/iris_language.o obj/hyperbrain.o \
 //       -lm -fopenmp -o /tmp/reply_bench
 //
+// Decoding knobs (see palm_bridge.h Tuning): --coh X, --hard 0|1, --glue X,
+// --fourgram X, --lookback X, --lb-threshold X.
+//
 // Use:
 //   /tmp/reply_bench --save tools/reply_bench_baseline.txt
 //       Record the numbers of the current code and model.
@@ -343,6 +346,7 @@ int main(int argc, char** argv) {
     std::string modelPath = kModelPath;
     std::string savePath, comparePath;
     int runs = 3;
+    iris::palmbridge::Tuning tune;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--prompts" && i + 1 < argc) promptsPath = argv[++i];
@@ -350,12 +354,26 @@ int main(int argc, char** argv) {
         else if (a == "--runs" && i + 1 < argc) runs = std::max(1, std::atoi(argv[++i]));
         else if (a == "--save" && i + 1 < argc) savePath = argv[++i];
         else if (a == "--compare" && i + 1 < argc) comparePath = argv[++i];
+        else if (a == "--coh" && i + 1 < argc) tune.coherencePenalty = std::atof(argv[++i]);
+        else if (a == "--hard" && i + 1 < argc) tune.coherenceHard = std::atoi(argv[++i]) != 0;
+        else if (a == "--glue" && i + 1 < argc) tune.glueRepeatPenalty = std::atof(argv[++i]);
+        else if (a == "--fourgram" && i + 1 < argc) tune.fourgramPenalty = std::atof(argv[++i]);
+        else if (a == "--lookback" && i + 1 < argc) tune.lookback = std::atof(argv[++i]);
+        else if (a == "--lb-threshold" && i + 1 < argc)
+            tune.lookbackThreshold = std::atof(argv[++i]);
         else {
-            std::fprintf(stderr, "usage: reply_bench [--prompts FILE] [--model FILE] "
-                                 "[--runs N] [--save FILE] [--compare FILE]\n");
+            std::fprintf(stderr,
+                         "usage: reply_bench [--prompts FILE] [--model FILE] [--runs N] "
+                         "[--save FILE] [--compare FILE] [--coh X] [--hard 0|1] "
+                         "[--glue X] [--fourgram X] [--lookback X] [--lb-threshold X]\n");
             return 2;
         }
     }
+    iris::palmbridge::setTuning(tune);
+    std::printf("reply bench: tuning coh=%.2f hard=%d glue=%.2f fourgram=%.2f lookback=%.2f "
+                "lb_threshold=%.2f\n",
+                tune.coherencePenalty, (int)tune.coherenceHard, tune.glueRepeatPenalty,
+                tune.fourgramPenalty, tune.lookback, tune.lookbackThreshold);
 
     std::vector<std::string> prompts;
     if (!readPrompts(promptsPath, prompts)) {
@@ -439,6 +457,12 @@ int main(int argc, char** argv) {
     const Means m = meansOf(rows);
     std::printf("\n");
     printMeansLine(m);
+    {
+        const auto ps = iris::palmbridge::stats();
+        std::printf("scan: preloaded=%zu tokens=%zu web_grounded=%zu headspace_grounded=%zu\n",
+                    ps.preloaded_tokens, ps.scan_tokens, ps.scan_web_grounded,
+                    ps.scan_headspace_grounded);
+    }
 
     if (!savePath.empty()) {
         if (!saveRun(savePath, modelPath, ms.steps, ms.loss, ms.vocab, runs, rows)) {

@@ -168,6 +168,29 @@ int main() {
           s0.edits.empty() && s0.pins.empty() && s0.focus.empty() && s0.trail.empty());
     check("reset restores the terrain", std::abs(w.height(5.0, 5.0) - before) < 0.05);
 
+    // ── vocabulary preload ───────────────────────────────────────────────
+    {
+        const TokenGround catBefore = w.ground("cat");
+        const std::size_t loaded = w.preload({"cat", "dog", "whale", "computer"});
+        check("preload gives every token a home", loaded == 4 && w.preloadedCount() == 4);
+        const TokenGround catLoaded = w.ground("cat");
+        check("preloaded home matches ground()",
+              std::abs(catBefore.x - catLoaded.x) < 1e-9 &&
+                  std::abs(catBefore.ground - catLoaded.ground) < 1e-9);
+        s0 = w.snapshot();
+        check("snapshot reports preloaded tokens", s0.preloaded_tokens == 4);
+        w.terraform(catLoaded.x, catLoaded.z, 2.0, 2.0);
+        const TokenGround catAfter = w.ground("cat");
+        check("preloaded height follows terraform",
+              std::abs(catAfter.ground - w.height(catAfter.x, catAfter.z)) < 1e-9 &&
+                  catAfter.ground > catLoaded.ground + 0.1);
+        w.reset();
+        s0 = w.snapshot();
+        check("preload stays after reset and returns to the base terrain",
+              s0.preloaded_tokens == 4 &&
+                  std::abs(w.ground("cat").ground - catBefore.ground) < 1e-9);
+    }
+
     std::cout << (fails == 0 ? "all headspace checks passed" : "headspace checks FAILED") << " ("
               << fails << " failed)\n";
     return fails == 0 ? 0 : 1;
