@@ -21,6 +21,7 @@ namespace {
 const char* const BOOK_PATH = "corpus/book.txt";
 const char* const MODERN_PATH = "corpus/modern.txt";
 const char* const SIMPLE_PATH = "corpus/simple_wiki.txt";
+const char* const DRACOR_PATH = "corpus/dracor_am.txt";
 const char* const BOOK_URL =
     "https://www.gutenberg.org/files/2701/2701-0.txt";
 // More sources, more voices. The five novels first, then books chosen for the
@@ -197,6 +198,14 @@ std::vector<std::vector<std::string>> trainingSentences(
         if ((!ok || !usable(SIMPLE_PATH)) && log)
             log("corpus: the Simple English text did not download");
     }
+    if (!usable(DRACOR_PATH)) {
+        if (log) log("corpus: downloading the DraCor American Drama dialogue");
+        const bool ok = runScript("tools/fetch_dracor.py",
+                                  std::string(DRACOR_PATH) + " --corpus am --limit 40",
+                                  "corpus/fetch_dracor.log");
+        if ((!ok || !usable(DRACOR_PATH)) && log)
+            log("corpus: the DraCor dialogue did not download");
+    }
     for (const ExtraBook& b : EXTRA_BOOKS) {
         if (usable(b.path)) continue;
         if (log) log(std::string("corpus: downloading ") + b.name);
@@ -214,9 +223,9 @@ std::vector<std::vector<std::string>> trainingSentences(
 
     // Each source logs how much of it entered the training text. The modern
     // text comes first, so its words lead the counts; Simple English follows
-    // for plain sentences; then the books. When a text file is missing (no
-    // network), its built-in seed takes its place, so the modern words never
-    // drop out of the training text.
+    // for plain sentences; then the DraCor spoken dialogue; then the books.
+    // When a text file is missing (no network), its built-in seed takes its
+    // place, so the modern words never drop out of the training text.
     auto addSource = [&](const std::string& name, const std::string& raw,
                          bool gutenbergHeader) -> bool {
         std::string text = raw;
@@ -248,6 +257,7 @@ std::vector<std::vector<std::string>> trainingSentences(
     if (!addSource("modern wikipedia", readAll(MODERN_PATH), false))
         addSeed("modern wikipedia", SEED_MODERN, SEED_MODERN_COUNT);
     addSource("simple english wikipedia", readAll(SIMPLE_PATH), false);
+    addSource("dracor american drama dialogue", readAll(DRACOR_PATH), false);
     if (!addSource("moby-dick", readAll(BOOK_PATH), true))
         addSeed("moby-dick", SEED_BOOK, SEED_BOOK_COUNT);
     for (const ExtraBook& b : EXTRA_BOOKS) {

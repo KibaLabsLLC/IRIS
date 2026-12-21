@@ -131,8 +131,9 @@ scaling — set values explicitly if we want the paper's block.
 
 A few MB of text cannot support a billion parameters. With the corpus already
 downloaded (`corpus/`: modern Wikipedia intros, Simple English Wikipedia
-intros, Moby-Dick and sixteen more public-domain Gutenberg books — see
-[`corpus_sources.md`](corpus_sources.md) — about 1.33M words) a realistic target
+intros, spoken dialogue from 40 CC0 DraCor American Drama Corpus plays,
+Moby-Dick and sixteen more public-domain Gutenberg books — see
+[`corpus_sources.md`](corpus_sources.md) — about 1.70M words) a realistic target
 is **1–5 million parameters**.
 That still buys real next-token grammar and fluent short sentences, far beyond
 the current trigram + RNN-brain path.
@@ -502,6 +503,23 @@ ran 306,963 steps in 3,300 s (about 8× the warm-start retrain). Bench against
 the saved baseline: quality 0.830 vs 0.817, coherence 0.844 vs 0.807, lp 0.754
 vs 0.733, coverage 0.970 vs 0.965, subject_first 1.000 vs 0.986, valid 1.000,
 link_second 1.000, length 11.42 vs 11.79, grounding 0.478 vs 0.493.
+
+Next, the spoken text of the 40 CC0 plays in the DraCor American Drama Corpus
+was pulled with `tools/fetch_dracor.py` into `corpus/dracor_am.txt`. It adds
+26,200 sentences and 372,223 words, 22% of the text and 28.5% of the training
+sentences. The corpus grows to 91,961 sentences and 1,701,598 words, and the
+semantic web to 44,569 nodes, 50,255 edges and 9,223 triples. A fresh scratch
+retrain (254,570 steps in 3,300 s, loss 4.595) scored quality 0.791 and
+coherence 0.753; it also pushed `computer` out of the 4,096-word table, so
+"what is a computer?" lost its subject. A warm-start retrain that keeps the
+old 4,096-word table (69,370 steps in 900 s, learning rate 0.001 → 0.0002,
+total 386,275 steps) gives, against the saved baseline, coverage 0.984 vs
+0.965, subject_first 1.000 vs 0.986, link_second 1.000, length 11.15 vs
+11.79, lp 0.747 vs 0.733, grounding 0.506 vs 0.493, quality 0.837 vs 0.817
+and coherence 0.879 vs 0.807. The semantic web alone, with the earlier
+checkpoint loaded on the dialogue corpus, gives quality 0.841 and coherence
+0.851; the dialogue retrain adds 0.028 coherence but costs 0.004 quality
+against that web-only row.
 
 ---
 

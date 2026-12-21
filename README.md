@@ -272,8 +272,8 @@ over derived claims: each node is a claim, a step the rule engine cannot prove
 or that repeats a word is pruned, depth capped at 3), `contradicts` (negated
 `is-a` and antonym claims), `ground` (a deterministic grounded vector) and
 vector-symbolic binding (`bind`, `bundle`, `unbind`, `encodeTriple` with
-SUBJ / REL / OBJ roles). With the expanded corpus (65,771 sentences,
-1,329,438 words) the web has 38,160 nodes, 43,880 edges and 8,179 triples.
+SUBJ / REL / OBJ roles). With the dialogue corpus (91,961 sentences,
+1,701,598 words) the web has 44,569 nodes, 50,255 edges and 9,223 triples.
 
 Extraction is strict. Facts come only from clear patterns (`X is a Y` when
 both sides are noun-like and the phrase ends there, `X is a kind of Y`,
@@ -385,7 +385,7 @@ score. Because the seed is fixed, the same model gives the same numbers.
 /tmp/reply_bench --compare tools/reply_bench_baseline.txt
 ```
 
-The baseline now in `tools/reply_bench_baseline.txt` (recorded on the retrained decoder, 567,183 steps, new 4,096-word table, with the tightened evidence) is: coverage 0.965, valid 1.000, subject_first 0.986, link_second 1.000, length 11.79, lp 0.733, grounding 0.493, coherence 0.807, quality 0.817. The previous baseline, on the 352,486-step snapshot with the old table and the 500k corpus, was coverage 0.926, valid 1.000, subject_first 0.958, link_second 0.952, length 11.38, lp 0.730, grounding 0.465, coherence 0.568, quality 0.780. The expanded corpus with that old snapshot gave coverage 0.935, link_second 0.976, lp 0.724, grounding 0.454, coherence 0.552, quality 0.777; the retrain and the tighter evidence together give the new row. `--compare` prints the delta for each mean and lists every prompt whose coverage, validity, linking verb, coherence or quality changed. A baseline file without a `coherence` column still compares the older metrics and prints `n/a` for coherence. `--model FILE` and `--runs N` are also supported. Stop the app (or point `--model` at a fixed copy) before comparing loop changes: the background trainer changes `model/palm.bin`, and the comparison notes when the step count differs.
+The baseline now in `tools/reply_bench_baseline.txt` (recorded on the retrained decoder, 567,183 steps, new 4,096-word table, with the tightened evidence) is: coverage 0.965, valid 1.000, subject_first 0.986, link_second 1.000, length 11.79, lp 0.733, grounding 0.493, coherence 0.807, quality 0.817. After DraCor dialogue was added, a warm-start retrain on the expanded corpus (386,275 steps) gives coverage 0.984, valid 1.000, subject_first 1.000, link_second 1.000, length 11.15, lp 0.747, grounding 0.506, coherence 0.879, quality 0.837. The previous baseline, on the 352,486-step snapshot with the old table and the 500k corpus, was coverage 0.926, valid 1.000, subject_first 0.958, link_second 0.952, length 11.38, lp 0.730, grounding 0.465, coherence 0.568, quality 0.780. The expanded corpus with that old snapshot gave coverage 0.935, link_second 0.976, lp 0.724, grounding 0.454, coherence 0.552, quality 0.777; the retrain and the tighter evidence together give the new row. `--compare` prints the delta for each mean and lists every prompt whose coverage, validity, linking verb, coherence or quality changed. A baseline file without a `coherence` column still compares the older metrics and prints `n/a` for coherence. `--model FILE` and `--runs N` are also supported. Stop the app (or point `--model` at a fixed copy) before comparing loop changes: the background trainer changes `model/palm.bin`, and the comparison notes when the step count differs.
 
 Measured before and after the relation-token / tree-search change, on the same
 model (352,486 steps), 24 prompts, 3 runs each:
@@ -448,10 +448,11 @@ no transformer in the reply path.
   its parent and to the three nearest nodes, and it trains on the recent text
   before it is used. The graph stops at 256 nodes.
 - **Deep training at boot.** The texts are downloaded once into `corpus/`:
-  the modern Wikipedia intros, Simple English Wikipedia intros, *Moby-Dick*
-  and sixteen more public-domain Gutenberg books, including Darwin's *The
+  the modern Wikipedia intros, Simple English Wikipedia intros, spoken dialogue
+  from 40 CC0 plays of the DraCor American Drama Corpus, *Moby-Dick* and
+  sixteen more public-domain Gutenberg books, including Darwin's *The
   Expression of the Emotions in Man and Animals* and *On the Origin of
-  Species*. They are read as long sentences, up to 1,350,000 words. The graph
+  Species*. They are read as long sentences, up to 1,800,000 words. The graph
   runs each sentence word by word, carries its state forward and trains every
   position against the word that follows. Six epochs, up to 260,000 positions
   each, with a ceiling of 95 seconds. On this machine that is 1.45 million
@@ -465,12 +466,14 @@ no transformer in the reply path.
   certainty set the gain of every node before a reply. The same field sets
   the weight the brain has in the word choice.
 
-`tools/fetch_modern_corpus.py` and `tools/fetch_simple_wiki.py` download the
-two Wikipedia texts; `src/corpus_boot.cpp` downloads the Gutenberg books. A
-download only runs when its file is missing or empty. The modern script picks
-its days from the current date and writes the file only when text arrived, so
-a failed run never leaves an empty corpus behind. Script output goes to
-`corpus/fetch_modern.log` and `corpus/fetch_simple.log`. When a text still
+`tools/fetch_modern_corpus.py`, `tools/fetch_simple_wiki.py` and
+`tools/fetch_dracor.py` download the two Wikipedia texts and the DraCor
+dialogue; `src/corpus_boot.cpp` downloads the Gutenberg books. A download
+only runs when its file is missing or empty. The modern script picks its days
+from the current date and writes the file only when text arrived, so a failed
+run never leaves an empty corpus behind. Script output goes to
+`corpus/fetch_modern.log`, `corpus/fetch_simple.log` and
+`corpus/fetch_dracor.log`. When a text still
 cannot be loaded, the boot log says so and the built-in seed for that source
 takes its place, so the modern words never drop out. The sources, their
 licences and the candidates that were researched and held back are listed in
