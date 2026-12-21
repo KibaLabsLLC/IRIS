@@ -256,6 +256,14 @@ HttpResponse AGI_API::handle_chat(const HttpRequest& req) {
         const iris::CognitiveField fld = iris::cognition::snapshot();
         const iris::ReplyEffect eff = iris::language().lastEffect();
         const iris::palmbridge::Stats ps = iris::palmbridge::stats();
+        std::ostringstream thought;
+        thought << "[";
+        for (std::size_t i = 0; i < ps.last_thought.size(); ++i) {
+            if (i) thought << ",";
+            thought << "{\"step\":\"" << json_escape(ps.last_thought[i].step)
+                    << "\",\"note\":\"" << json_escape(ps.last_thought[i].note) << "\"}";
+        }
+        thought << "]";
         std::ostringstream palm;
         palm << "{\"ready\":" << (ps.ready ? "true" : "false")
              << ",\"vocab\":" << ps.vocab
@@ -283,11 +291,17 @@ HttpResponse AGI_API::handle_chat(const HttpRequest& req) {
              << ",\"tree\":[";
         for (std::size_t i = 0; i < ps.last_tree.size(); ++i)
             palm << (i ? "," : "") << "\"" << json_escape(ps.last_tree[i]) << "\"";
-        palm << "],\"trace\":\"" << json_escape(ps.last_trace) << "\"}";
+        palm << "],\"preloaded\":" << ps.preloaded_tokens
+             << ",\"scan\":" << ps.scan_tokens
+             << ",\"scan_web_grounded\":" << ps.scan_web_grounded
+             << ",\"scan_headspace_grounded\":" << ps.scan_headspace_grounded
+             << ",\"thought\":" << thought.str()
+             << ",\"trace\":\"" << json_escape(ps.last_trace) << "\"}";
         std::ostringstream oss;
         oss << "{\"status\":\"ok\",\"response\":\"" << json_escape(sanitized)
             << "\",\"self\":\"" << json_escape(iris::Observer::get().stateReport())
-            << "\",\"reason\":\"" << json_escape(iris::language().lastReasoningSummary())
+            << "\",\"thought\":" << thought.str()
+            << ",\"reason\":\"" << json_escape(iris::language().lastReasoningSummary())
             << "\",\"plan\":\"" << json_escape(iris::language().lastPlan())
             << "\",\"field\":{\"valid\":" << (fld.valid ? "true" : "false")
             << ",\"valence\":" << fld.valence << ",\"arousal\":" << fld.arousal

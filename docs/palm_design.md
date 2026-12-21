@@ -665,6 +665,36 @@ is updated to the new base row.
 
 ---
 
+## 11. Lexicon seed and self-observation
+
+The corpus now fills the host embedding and bigram tables at boot
+(`seedCorpusLexicon` in `src/main.cpp`). Before this the reply path never wrote
+to them, so the boot log and `state.dat` showed `0 embeddings, 0 bigrams`.
+The seed takes the 1,024 most frequent corpus words and gives each a 1,024-dim
+embedding: PPMI over a 3-token co-occurrence window, projected with 24 signed
+random dims per word, normalized to unit length. The 30,000 most frequent
+adjacent pairs among the 12,000 most frequent words fill `bigram_counts`.
+Words and pairs already loaded from `state.dat` are kept. Each turn adds up to
+12 new word embeddings and runs `processNGramsFromTokens` on the prompt and the
+reply. A boot check logged `lexicon seeded — 1024 embeddings, 30000 bigrams`;
+after two turns `state.dat` held 1,027 `E:` lines and 30,005 `BG:` lines.
+
+The PaLM bridge now records its thought process in `Stats.last_thought`:
+six `ThoughtStep` entries (`parse`, `retrieve`, `scan`, `propose`, `select`,
+`commit`), each with the counts and scores the cycle used. `Observer` gains
+`observeThought(thought, state)`, which journals the line and includes it in
+`stateReport()`; `generateResponse` calls it with the decoder state (loss,
+steps, web nodes/edges, embedding and bigram counts, scan counts) and pushes
+the note into `S.internal_thoughts`. `/api/chat` returns `thought` and
+`palm.thought` (plus `palm.preloaded`, `palm.scan`, `palm.scan_web_grounded`,
+`palm.scan_headspace_grounded`), the TUI shows the last thought line, and the
+chat page shows a `state & thought` block under each reply. The model weights,
+semantic web and decoding are unchanged: `reply_bench` compared against the
+baseline with no prompt-level change (coverage 0.991, valid 1.000, quality
+0.866, coherence 1.000).
+
+---
+
 ## References
 
 PaLM: <https://jmlr.org/papers/volume24/22-1144/22-1144.pdf> ·

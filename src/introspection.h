@@ -62,6 +62,10 @@ public:
     // Read the reply that was produced. Returns the line it wrote about it.
     std::string afterReply(const std::string& prompt, const std::string& reply);
 
+    // Read the thought steps of the last reply and the state it ran in.
+    // The line is journaled and reported with the other self facts.
+    std::string observeThought(const std::string& thought, const std::string& state);
+
     // Hand the observer's read of the system back to the language core.
     void feedBack(Language& lang) const;
 
@@ -72,6 +76,7 @@ public:
                  double self_gain);
 
     const SelfView& last() const { return view_; }
+    const std::string& lastThought() const { return last_thought_; }
     const std::string& journal() const { return journal_text_; }
     std::string stateReport() const;
 
@@ -93,6 +98,7 @@ private:
     double calibration_ = 0.5;
     std::uint64_t ticks_ = 0;
     std::string last_reply_;
+    std::string last_thought_;
 };
 
 // One remembered exchange, with the place it occupies in the semantic space.

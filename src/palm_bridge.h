@@ -28,6 +28,12 @@
 namespace iris {
 namespace palmbridge {
 
+// One step of the reply's thought process: what ran, and what it found.
+struct ThoughtStep {
+    std::string step;
+    std::string note;
+};
+
 struct Stats {
     bool ready = false;
     bool web_built = false;
@@ -57,6 +63,9 @@ struct Stats {
     std::vector<std::string> last_tree;
     std::vector<std::string> last_derived;
     std::string last_trace;   // one line: why the kept attempt was kept
+    // The ordered steps of the last reply: parse, retrieve, scan, propose,
+    // select, commit. Each note holds the numbers that step worked with.
+    std::vector<ThoughtStep> last_thought;
     // The all-token scan: every decoder token is checked against the web and
     // the Perlin headspace before the reply is drawn.
     std::size_t preloaded_tokens = 0;       // tokens with a web node and a home

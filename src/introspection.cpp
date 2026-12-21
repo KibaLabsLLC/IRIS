@@ -203,6 +203,18 @@ std::string Observer::afterReply(const std::string& prompt, const std::string& r
     return note.str();
 }
 
+std::string Observer::observeThought(const std::string& thought,
+                                     const std::string& state) {
+    last_thought_ = cleanField(thought);
+    if (last_thought_.empty()) last_thought_ = "(no decoder trace this turn)";
+    std::ostringstream note;
+    note << "thought: " << shortText(last_thought_, 300);
+    if (!state.empty()) note << " [" << cleanField(state) << "]";
+    const std::string line = note.str();
+    journal(line);
+    return line;
+}
+
 void Observer::feedBack(Language& lang) const {
     if (view_.mood.empty()) return;
     SelfState state;
@@ -248,6 +260,8 @@ std::string Observer::stateReport() const {
         << " workspace=" << Language::get().field().workspace
         << " qualia=" << Language::get().field().qualia
         << " goal=" << Language::get().field().goal;
+    if (!last_thought_.empty())
+        oss << " thought=\"" << shortText(last_thought_, 240) << "\"";
     return oss.str();
 }
 

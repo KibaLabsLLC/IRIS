@@ -56,6 +56,10 @@ main{flex:1;display:flex;min-height:0}
 .message.ai .avatar{background:#000;color:#fff;border-color:#000}
 .text{font-size:14px;line-height:1.6;padding:10px 14px;border-radius:8px;background:#fafafa;border:1px solid #e0e0e0}
 .message.user .text{background:#f5f5f5}
+.why{margin-top:8px;padding-top:6px;border-top:1px solid #ececec;font-size:11px;line-height:1.5;color:#555}
+.why summary{cursor:pointer;color:#0b6e5b;font-weight:600;font-size:11px}
+.why ol{margin:4px 0 0 16px;padding:0}
+.why li{margin-bottom:2px}
 .input-area{padding:16px 20px;background:#fff;border-top:1px solid #e0e0e0}
 .wrapper{max-width:800px;margin:0 auto;display:flex;gap:10px}
 textarea{flex:1;padding:10px 12px;border:1px solid #e0e0e0;border-radius:8px;font-size:14px;font-family:inherit;resize:none;background:#fafafa}
@@ -117,8 +121,9 @@ footer{padding:8px;text-align:center;font-size:12px;color:#999;border-top:1px so
 let h=[],s,f=1;
 const i=document.getElementById('inp'),b=document.getElementById('btn'),g=document.getElementById('msg'),t=document.getElementById('typ');
 i.addEventListener('input',function(){this.style.height='auto';this.style.height=Math.min(this.scrollHeight,120)+'px'});
-async function send(){if(s)return;const v=i.value.trim();if(!v)return;s=1;if(f){g.innerHTML='';f=0}add('user',v);h.push({role:'user',text:v,time:Date.now()});i.value='';i.style.height='auto';t.classList.add('active');b.disabled=true;try{const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:v})});const d=await r.json();t.classList.remove('active');if(d.status==='ok'){add('ai',d.response);h.push({role:'ai',text:d.response,time:Date.now()});save();if(d.headspace)applySnapshot(d.headspace)}else{add('ai','Error: '+d.message)}}catch(e){t.classList.remove('active');add('ai','Connection error')}s=0;b.disabled=false;i.focus()}
-function add(r,x){const d=document.createElement('div');d.className='message '+r;const a=document.createElement('div');a.className='avatar';a.textContent=r==='user'?'U':'I';const c=document.createElement('div');c.className='text';c.textContent=x;d.appendChild(a);d.appendChild(c);g.appendChild(d);g.scrollTop=g.scrollHeight}
+async function send(){if(s)return;const v=i.value.trim();if(!v)return;s=1;if(f){g.innerHTML='';f=0}add('user',v);h.push({role:'user',text:v,time:Date.now()});i.value='';i.style.height='auto';t.classList.add('active');b.disabled=true;try{const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:v})});const d=await r.json();t.classList.remove('active');if(d.status==='ok'){const m=add('ai',d.response);h.push({role:'ai',text:d.response,time:Date.now()});save();if(d.headspace)applySnapshot(d.headspace);showWhy(m,d)}else{add('ai','Error: '+d.message)}}catch(e){t.classList.remove('active');add('ai','Connection error')}s=0;b.disabled=false;i.focus()}
+function add(r,x){const d=document.createElement('div');d.className='message '+r;const a=document.createElement('div');a.className='avatar';a.textContent=r==='user'?'U':'I';const c=document.createElement('div');c.className='text';c.textContent=x;d.appendChild(a);d.appendChild(c);g.appendChild(d);g.scrollTop=g.scrollHeight;return d}
+function showWhy(m,d){const w=document.createElement('div');w.className='why';const det=document.createElement('details');const sm=document.createElement('summary');sm.textContent='state & thought';det.appendChild(sm);if(d.self){const p=document.createElement('div');p.textContent='self: '+d.self;det.appendChild(p)}if(Array.isArray(d.thought)&&d.thought.length){const ol=document.createElement('ol');d.thought.forEach(t=>{const li=document.createElement('li');li.textContent=t.step+': '+t.note;ol.appendChild(li)});det.appendChild(ol)}w.appendChild(det);m.querySelector('.text').appendChild(w)}
 function save(){try{localStorage.setItem('iris_history',JSON.stringify(h))}catch(e){}}
 function load(){try{const d=localStorage.getItem('iris_history');if(d){h=JSON.parse(d);if(h.length>0){f=0;g.innerHTML='';h.forEach(m=>add(m.role,m.text))}}}catch(e){}}
 window.clearChat=function(){if(confirm('Clear all messages?')){h=[];f=1;localStorage.removeItem('iris_history');g.innerHTML='<div class="empty"><div class="empty-icon">I</div><div class="empty-text">I.R.I.S</div></div>'}};

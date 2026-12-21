@@ -1235,6 +1235,86 @@ std::string reply(const std::string& input, const CognitiveField& field,
             if (leftOk && rightOk) text[pos] = 'I';
         }
 
+        // The thought process of this turn, step by step, from the numbers
+        // the cycle actually used.
+        std::vector<ThoughtStep> thought;
+        {
+            ThoughtStep t;
+            t.step = "parse";
+            {
+                std::ostringstream n;
+                n << "seeds";
+                for (std::size_t i = 0; i < seeds.size() && i < 6; ++i)
+                    n << (i ? ", " : " ") << seeds[i];
+                if (seeds.size() > 6) n << " +" << (seeds.size() - 6);
+                n << " (" << inWords.size() << " input tokens)";
+                t.note = n.str();
+            }
+            thought.push_back(t);
+
+            t = ThoughtStep{};
+            t.step = "retrieve";
+            {
+                std::ostringstream n;
+                n << evidence.size() << " evidence words, " << derived.size()
+                  << " derived facts";
+                if (treeShape)
+                    n << ", tree " << treeLines.size() << " claims (" << treePruned << " pruned)";
+                else
+                    n << ", no tree search (fact question)";
+                t.note = n.str();
+            }
+            thought.push_back(t);
+
+            t = ThoughtStep{};
+            t.step = "scan";
+            {
+                std::ostringstream n;
+                n << V << " decoder tokens, " << scanWebGrounded << " web-grounded, "
+                  << scanHomes << " with a headspace home, " << g_preloaded_tokens
+                  << " preloaded";
+                t.note = n.str();
+            }
+            thought.push_back(t);
+
+            t = ThoughtStep{};
+            t.step = "propose";
+            {
+                std::ostringstream n;
+                n << K << " attempts, " << relationTokensUsed.size()
+                  << " relation tokens, coherence guard " << std::fixed
+                  << std::setprecision(2) << tun.coherencePenalty
+                  << (tun.coherenceHard ? " (hard)" : "");
+                t.note = n.str();
+            }
+            thought.push_back(t);
+
+            t = ThoughtStep{};
+            t.step = "select";
+            {
+                char buf[320];
+                std::snprintf(buf, sizeof(buf),
+                    "kept %s attempt of %d: score %.3f, lp %.3f, coverage %.2f, "
+                    "grounding %.2f, coherence %.2f, grammar %.2f, derived %.2f, "
+                    "contradictions %d",
+                    haveBest ? "best valid" : "best raw", K, kept.score, kept.lpNorm,
+                    kept.coverage, kept.grounding, kept.coherence, kept.grammar,
+                    kept.derived, kept.violations);
+                t.note = buf;
+            }
+            thought.push_back(t);
+
+            t = ThoughtStep{};
+            t.step = "commit";
+            {
+                std::ostringstream n;
+                n << out.size() << " tokens grounded at " << groundedNow.size()
+                  << " headspace homes: \"" << text << "\"";
+                t.note = n.str();
+            }
+            thought.push_back(t);
+        }
+
         const double z = clamp01(curiosity * 0.5 + pe * 0.5 - 0.25);
         const int keptAttempt = haveBest ? 1 : 0;
         {
@@ -1252,6 +1332,7 @@ std::string reply(const std::string& input, const CognitiveField& field,
             g_last.last_tree_search = treeShape;
             g_last.last_tree = treeLines;
             g_last.last_derived = derived;
+            g_last.last_thought = thought;
             g_last.preloaded_tokens = g_preloaded_tokens;
             g_last.scan_tokens = (std::size_t)V;
             g_last.scan_web_grounded = scanWebGrounded;
@@ -1303,8 +1384,9 @@ Stats stats() {
     s.last_grounded = g_last.last_grounded;
     s.last_relation_tokens = g_last.last_relation_tokens;
     s.last_tree_search = g_last.last_tree_search;
-    s.last_tree = g_last.last_tree;
-    s.last_derived = g_last.last_derived;
+            s.last_tree = g_last.last_tree;
+        s.last_derived = g_last.last_derived;
+        s.last_thought = g_last.last_thought;
     s.last_trace = g_last.last_trace;
     s.preloaded_tokens = g_last.preloaded_tokens;
     s.scan_tokens = g_last.scan_tokens;

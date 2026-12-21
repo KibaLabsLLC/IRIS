@@ -5830,6 +5830,243 @@ void processNGramsFromTokens(const vector<string>& tokens) {
 }
 
 // ============================================================
+// CORPUS LEXICON SEED — embeddings and bigrams that form at boot
+// ============================================================
+// The reply path never filled the legacy embedding and bigram tables:
+// the saved state showed "0 embeddings, 0 bigrams". Embeddings come from a
+// PPMI co-occurrence random projection over the most frequent corpus words;
+// bigrams come from the most frequent adjacent pairs. The same corpus gives
+// the same tables. Words or pairs already loaded from state.dat are kept.
+struct CorpusLexiconStats {
+    size_t embeddings = 0;
+    size_t bigrams = 0;
+};
+
+static uint64_t lexMix(uint64_t z) {
+    z += 0x9e3779b97f4a7c15ULL;
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+    return z ^ (z >> 31);
+}
+
+static bool lexWord(const string& w) {
+    if(w.size() < 2 || w.size() > 30) return false;
+    for(unsigned char c : w) if(c < 'a' || c > 'z') return false;
+    return true;
+}
+
+CorpusLexiconStats seedCorpusLexicon(const vector<vector<string>>& sentences) {
+    CorpusLexiconStats out;
+    if(sentences.empty()) return out;
+
+    // 1. Word frequencies.
+    unordered_map<string, uint32_t> freq;
+    freq.reserve(65536);
+    uint64_t total = 0;
+    for(const auto& s : sentences) {
+        for(const string& raw : s) {
+            if(!lexWord(raw)) continue;
+            freq[raw]++;
+            total++;
+        }
+    }
+    if(freq.empty() || total == 0) return out;
+
+    vector<pair<string, uint32_t>> ranked;
+    ranked.reserve(freq.size());
+    for(const auto& p : freq) ranked.emplace_back(p.first, p.second);
+    sort(ranked.begin(), ranked.end(), [](const auto& a, const auto& b) {
+        if(a.second != b.second) return a.second > b.second;
+        return a.first < b.first;
+    });
+
+    // 2. Embeddings: top words, PPMI co-occurrence in a 3-token window,
+    //    projected with sparse random vectors. Dimension stays 1024 so the
+    //    rest of the system reads these vectors unchanged.
+    const size_t EMB_WORDS = 1024;
+    const size_t EMB_DIM = 1024;
+    {
+        unordered_map<string, int> embId;
+        embId.reserve(EMB_WORDS * 2);
+        vector<string> embWords;
+        vector<double> embFreq;
+        for(const auto& p : ranked) {
+            if(embWords.size() >= EMB_WORDS || p.second < 5) break;
+            embId.emplace(p.first, (int)embWords.size());
+            embWords.push_back(p.first);
+            embFreq.push_back((double)p.second);
+        }
+        if(embWords.size() >= 8) {
+            vector<uint64_t> co;
+            co.reserve(1u << 22);
+            vector<int> line;
+            line.reserve(64);
+            for(const auto& s : sentences) {
+                line.clear();
+                for(const string& raw : s) {
+                    auto it = embId.find(raw);
+                    if(it != embId.end()) line.push_back(it->second);
+                }
+                for(size_t i = 0; i < line.size(); ++i) {
+                    for(size_t j = i + 1; j < line.size() && j <= i + 3; ++j) {
+                        if(line[i] == line[j]) continue;
+                        const uint32_t a = (uint32_t)min(line[i], line[j]);
+                        const uint32_t b = (uint32_t)max(line[i], line[j]);
+                        co.push_back((uint64_t(a) << 32) | b);
+                    }
+                }
+            }
+            sort(co.begin(), co.end());
+
+            struct PairScore { double w; uint32_t a, b; };
+            vector<PairScore> pairs;
+            pairs.reserve(200000);
+            const double T = (double)total;
+            for(size_t i = 0; i < co.size();) {
+                size_t j = i + 1;
+                while(j < co.size() && co[j] == co[i]) ++j;
+                const uint32_t a = (uint32_t)(co[i] >> 32);
+                const uint32_t b = (uint32_t)(co[i] & 0xffffffffu);
+                const double c = (double)(j - i);
+                const double ppmi = log((c * T) / (embFreq[a] * embFreq[b]));
+                if((j - i) >= 3 && ppmi > 0.5)
+                    pairs.push_back({ppmi * (1.0 + 0.10 * log1p(c)), a, b});
+                i = j;
+            }
+            sort(pairs.begin(), pairs.end(), [](const PairScore& x, const PairScore& y) {
+                return x.w > y.w;
+            });
+            if(pairs.size() > 300000) pairs.resize(300000);
+
+            // Sparse random projection: 24 signed dimensions per word.
+            vector<vector<pair<int, float>>> proj(embWords.size());
+            for(size_t id = 0; id < embWords.size(); ++id) {
+                uint64_t h = lexMix(0x1234567ULL ^ (uint64_t)id);
+                proj[id].reserve(24);
+                for(int k = 0; k < 24; ++k) {
+                    h = lexMix(h);
+                    const int dim = (int)(h % EMB_DIM);
+                    const float sgn = ((h >> 32) & 1) ? 1.0f : -1.0f;
+                    proj[id].emplace_back(dim, sgn);
+                }
+            }
+            vector<float> emb(embWords.size() * EMB_DIM, 0.0f);
+            for(const auto& p : pairs) {
+                const float w = (float)min(2.5, p.w / 5.0);
+                float* ea = &emb[(size_t)p.a * EMB_DIM];
+                float* eb = &emb[(size_t)p.b * EMB_DIM];
+                for(const auto& d : proj[p.b]) ea[d.first] += w * d.second;
+                for(const auto& d : proj[p.a]) eb[d.first] += w * d.second;
+            }
+            for(size_t id = 0; id < embWords.size(); ++id) {
+                const string& word = embWords[id];
+                if(token_concept_embedding_map.count(word)) continue;
+                float* e = &emb[id * EMB_DIM];
+                double norm = 0.0;
+                for(size_t d = 0; d < EMB_DIM; ++d) norm += (double)e[d] * (double)e[d];
+                norm = sqrt(norm);
+                TokenConceptEmbedding tce;
+                tce.name = word;
+                tce.meaning = 0.0;
+                tce.freq = (int)min<uint32_t>(freq[word], 1000000u);
+                tce.grounding_value = 0.5;
+                tce.semantic_stability = 0.6;
+                tce.qualia_intensity = 0.3;
+                tce.embedding.assign(EMB_DIM, 0.0);
+                for(size_t d = 0; d < EMB_DIM; ++d) {
+                    double v;
+                    if(norm > 1e-9) {
+                        v = (double)e[d] / norm;
+                    } else {
+                        const uint64_t h = lexMix((uint64_t)id * 1315423911ULL + d * 2654435761ULL);
+                        v = ((double)(h % 2001) / 1000.0 - 1.0) * 0.05;
+                    }
+                    tce.embedding[d] = max(-1.0, min(1.0, v));
+                }
+                token_concept_embedding_map[word] = std::move(tce);
+            }
+            // The strongest co-occurrence partners become linked concepts.
+            for(const auto& p : pairs) {
+                const string& wa = embWords[p.a];
+                const string& wb = embWords[p.b];
+                auto ia = token_concept_embedding_map.find(wa);
+                auto ib = token_concept_embedding_map.find(wb);
+                const float w = (float)min(2.0, p.w / 5.0);
+                if(ia != token_concept_embedding_map.end() && ia->second.linked_concepts.size() < 30)
+                    ia->second.linked_concepts[wb] = w;
+                if(ib != token_concept_embedding_map.end() && ib->second.linked_concepts.size() < 30)
+                    ib->second.linked_concepts[wa] = w;
+            }
+        }
+        out.embeddings = token_concept_embedding_map.size();
+    }
+
+    // 3. Bigrams: top adjacent pairs among the 12,000 most frequent words.
+    {
+        const size_t BG_WORDS = 12000;
+        const size_t BG_KEEP = 30000;
+        unordered_map<string, int> bgId;
+        bgId.reserve(BG_WORDS * 2);
+        vector<string> bgWords;
+        bgWords.reserve(BG_WORDS);
+        for(const auto& p : ranked) {
+            if(bgWords.size() >= BG_WORDS || p.second < 2) break;
+            bgId.emplace(p.first, (int)bgWords.size());
+            bgWords.push_back(p.first);
+        }
+        if(!bgWords.empty()) {
+            vector<uint64_t> keys;
+            keys.reserve((size_t)min<uint64_t>(total, 4000000));
+            for(const auto& s : sentences) {
+                int prev = -1;
+                for(const string& raw : s) {
+                    auto it = bgId.find(raw);
+                    if(it == bgId.end()) { prev = -1; continue; }
+                    const int cur = it->second;
+                    if(prev >= 0 && prev != cur)
+                        keys.push_back((uint64_t)(uint32_t)prev << 32 | (uint32_t)cur);
+                    prev = cur;
+                }
+            }
+            sort(keys.begin(), keys.end());
+            struct BgScore { uint32_t n, a, b; };
+            vector<BgScore> top;
+            top.reserve(60000);
+            for(size_t i = 0; i < keys.size();) {
+                size_t j = i + 1;
+                while(j < keys.size() && keys[j] == keys[i]) ++j;
+                if(j - i >= 2) {
+                    BgScore b;
+                    b.n = (uint32_t)min<size_t>(j - i, 1000000);
+                    b.a = (uint32_t)(keys[i] >> 32);
+                    b.b = (uint32_t)(keys[i] & 0xffffffffu);
+                    top.push_back(b);
+                }
+                i = j;
+            }
+            sort(top.begin(), top.end(), [](const BgScore& x, const BgScore& y) {
+                if(x.n != y.n) return x.n > y.n;
+                if(x.a != y.a) return x.a < y.a;
+                return x.b < y.b;
+            });
+            if(top.size() > BG_KEEP) top.resize(BG_KEEP);
+            for(const auto& b : top) {
+                const string& wa = bgWords[b.a];
+                const string& wb = bgWords[b.b];
+                if(bigram_counts.size() >= (size_t)MAX_BIGRAM &&
+                   bigram_counts.find(wa) == bigram_counts.end()) continue;
+                if(bigram_counts.size() >= (size_t)MAX_BIGRAM &&
+                   bigram_counts.find(wa)->second.find(wb) == bigram_counts.find(wa)->second.end()) continue;
+                int& slot = bigram_counts[wa][wb];
+                if(slot == 0) out.bigrams++;
+                slot = max(slot, (int)b.n);
+            }
+        }
+    }
+    return out;
+}
+
+// ============================================================
 // HIERARCHICAL SENTENCE PLANNER — Stage 1: Macroplanning
 // Stage 2: Microplanning
 // Stage 3: Realization
@@ -10018,6 +10255,55 @@ string generateResponse(const string& input) {
             iris::HyperBrain::get().reinforce(brain_ctx, brain_words.front(), 1.0);
     } catch(...) {}
 
+    // The turn also feeds the embedding and bigram tables: new words get an
+    // embedding, and the prompt and reply together teach bigrams.
+    try {
+        lock_guard<mutex> lk(learning_mutex);
+        vector<string> turn_tokens;
+        auto add_tokens = [&](const vector<string>& src) {
+            for(const string& w : src) {
+                if(w.size() < 2 || w.size() > 30) continue;
+                bool alpha = true;
+                for(unsigned char c : w) if(c < 'a' || c > 'z') { alpha = false; break; }
+                if(alpha) turn_tokens.push_back(w);
+            }
+        };
+        add_tokens(turn.user_tokens);
+        add_tokens(iris::Language::tokenize(reply));
+        int added = 0;
+        for(const string& w : turn_tokens) {
+            if(added >= 12) break;
+            if(token_concept_embedding_map.find(w) == token_concept_embedding_map.end()) {
+                learnWord(w, 0.0);
+                ++added;
+                if(token_concept_embedding_map.size() > MAX_VOCAB) break;
+            }
+        }
+        if(turn_tokens.size() >= 2) processNGramsFromTokens(turn_tokens);
+    } catch(...) {}
+
+    // The observer reads the decoder's own thought steps and the state the
+    // turn ran in. It is a record of the computation, not a claim of feeling.
+    try {
+        const iris::palmbridge::Stats ps = iris::palmbridge::stats();
+        std::ostringstream thought;
+        for(const auto& step : ps.last_thought) {
+            if(thought.tellp() > 0) thought << " | ";
+            thought << step.step << ": " << step.note;
+        }
+        std::ostringstream state;
+        state << "decoder loss " << std::fixed << std::setprecision(3) << ps.loss
+              << ", steps " << ps.steps
+              << ", web " << ps.web_nodes << " nodes/" << ps.web_edges << " edges"
+              << ", embeddings " << token_concept_embedding_map.size()
+              << ", bigram heads " << bigram_counts.size()
+              << ", scan " << ps.scan_tokens << " tokens (" << ps.scan_web_grounded
+              << " web, " << ps.scan_headspace_grounded << " homes)";
+        const string note = iris::Observer::get().observeThought(thought.str(), state.str());
+        S.internal_thoughts.push_back("thought: " + note);
+        if(S.internal_thoughts.size() > 10) S.internal_thoughts.erase(S.internal_thoughts.begin());
+    } catch(...) {}
+
     // The words that were spoken still reach the sensory field.
     try { tpGroundingPulse(); } catch(...) {}
     return reply;
@@ -11984,6 +12270,13 @@ int draw_ui(int /*unused*/) {
         tui_printc(row, CP_DIM, "  say something. i learn from every word you give me.");
         row += 2;
     }
+    try {
+        const string& th = iris::Observer::get().lastThought();
+        if(!th.empty() && row < rows_avail - 3) {
+            row += tui_wrap(row, "think ", th, 6);
+            row++;
+        }
+    } catch(...) {}
 
     // ── Footer ───────────────────────────────────────────────────────────────
     {
@@ -14360,6 +14653,17 @@ int main(){
             // reply, so its nodes start from real text.
             const auto training = iris::corpus::trainingSentences(
                 [](const std::string& line) { boot_ok(line.c_str()); });
+            // Fill the embedding and bigram tables from the corpus now, so
+            // they are no longer empty when the first reply is composed.
+            try {
+                const CorpusLexiconStats lex = seedCorpusLexicon(training);
+                boot_ok(("lexicon seeded — " + to_string(lex.embeddings) + " embeddings, " +
+                         to_string(lex.bigrams) + " bigrams").c_str());
+            } catch(const exception& e) {
+                boot_warn(("lexicon seed error: " + string(e.what())).c_str());
+            } catch(...) {
+                boot_warn("lexicon seed error");
+            }
             iris::HyperBrain::get().boot(iris::language(), training, 6,
                 [](const std::string& line) { boot_ok(line.c_str()); });
             // The PaLM-style decoder and the typed semantic web. Trained in a

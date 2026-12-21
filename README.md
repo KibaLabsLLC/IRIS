@@ -220,6 +220,13 @@ The completed exchange is linked so the next prompt continues the conversation.
 I.R.I.S does **not** learn its own wording: a model that echoes itself only ever
 says one thing.
 
+At boot the corpus also fills the host embedding and bigram tables: the 1,024
+most frequent words get a 1,024-dim PPMI co-occurrence embedding, and the 30,000
+most frequent adjacent pairs fill the bigram table. The reply path used to leave
+these tables empty (the saved state said `0 embeddings, 0 bigrams`). Each turn
+now adds up to 12 new word embeddings and teaches the bigrams of the prompt and
+the reply.
+
 ### One speaker at a time
 
 The screen loop and the HTTP handler both drive the language core. Every public
@@ -525,6 +532,14 @@ The self model is therefore not a report at the end of a turn. It reads the
 words and it is read by them, and the same holds for the brain, the field and
 the memory. The API returns the web in every reply: `web.nodes`, `web.links`,
 `web.self_gain` and `web.self`.
+
+The observer also reads the decoder's thought process for the turn: the six
+steps `parse`, `retrieve`, `scan`, `propose`, `select` and `commit`, each with
+the numbers it worked with, plus the state it ran in (loss, steps, web size,
+embedding and bigram counts, scan counts). `/api/chat` returns this in `thought`
+and `palm.thought`, the observer keeps it in its journal and `self` report, it
+enters `S.internal_thoughts`, and the chat page shows it under each reply. The
+trace records the computation; it is not a claim of feeling.
 
 ---
 
