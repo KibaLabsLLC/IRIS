@@ -417,44 +417,63 @@ blocking. The missing pieces were 1, 2, 3 and 4.
 All in `src/palm_bridge.cpp`:
 
 - **Coherence metric** (`coherenceOf`, `last_coherence`, `palm.coherence`,
-  `reply_bench` column `coherence`). Content words (glue words, punctuation and
-  relation labels are skipped) are walked in order. The first counts when it is
-  in the topic: a prompt word, a derived fact, or a web evidence word in the
-  grounded set (weight at least 0.45, at most the 12 strongest words). Every
-  later content word counts when it is in the topic or follows the anchored
-  content word before it through a web link (`Web::neighbours`, any relation,
-  cached). The metric is `coherent / content`. Evidence is gated so a larger
-  corpus cannot flood the loop: spread mass ≥ 0.03 (×0.6), neighbour weight
-  ≥ 0.25 (×0.30), relation-token targets 0.20, derived words 0.25, tree claims
+  `reply_bench` column `coherence`). Content words (glue words and punctuation
+  are skipped; relation labels count as content) are checked in order. A
+  content word counts when it is in the topic (a prompt word, a derived fact,
+  or a web evidence word in the grounded set: weight at least 0.15, at most
+  the 12 strongest words) or when it is a direct web neighbour (`neighbours`,
+  any relation, weight at least 0.25) of a prompt or derived word, or of a
+  grounded core word. A relation label can stand on the anchored content word
+  after it. There is no multi-hop chain: `ocean → indian → team → season`
+  no longer counts as coherent. The metric is `coherent / content`. Evidence
+  is gated so a larger corpus cannot flood the loop: spread mass ≥ 0.03
+  (×0.6), neighbour weight ≥ 0.25 (×0.30; a link below 0.25 is never used for
+  coherence), relation-token targets 0.20, derived words 0.25, tree claims
   0.22 at depth 1 less 0.04 per hop; the flow bonus is 0.6 for links of weight
   ≥ 0.25.
-- **Drift guard at each step.** While drawing, a content word that joins
-  neither the topic nor the anchored last content word loses 3.0 logits (2.2
-  before the corpus grew). The last content word and its anchored state are
-  updated on every pick, starting from the prompt's subject.
-- **Length control.** `maxNew` is 12 (was 16); every word past 12 costs 0.015 in
-  the attempt score; coherence has weight 0.09 and the other weights were
-  scaled to keep one point: 0.36 lpNorm + 0.21 coverage + 0.13 grounding +
-  0.13 grammar + 0.05 derived + 0.03 subject-first + linking bonus (0.08 for
-  definitions, 0.04 otherwise) + 0.09 coherence − 0.015 per extra word − 0.40
-  per contradiction.
-- **Grammar gate.** A clipped ending (`s`, `t`, `d`, `m`, `re`, `ve`, `ll`)
-  after a determiner is blocked while drawing and fails `passesGate`, so
-  `the's` cannot be generated.
+- **Drift guard at each step.** `Tuning.coherenceHard` is true by default:
+  while drawing, a content word that is neither in the topic nor directly
+  linked (weight ≥ 0.25) to a prompt/derived core word is never drawn. The
+  old 6.0-logit penalty path stays for `reply_bench --hard 0`.
+- **Length control.** `maxNew` is 10; words past 8 cost 0.015 in the attempt
+  score; K is 3–6 attempts and, if none passes the gate, up to 10 more with
+  the sampler opened. The score weights are 0.06 lpNorm + 0.16 coverage +
+  0.17 grounding + 0.23 grammar + 0.24 coherence + 0.02 derived + 0.02
+  subject-first + linking bonus (0.05 for definitions, 0.02 otherwise) + 0.05
+  planned − 0.015 per extra word − 0.40 per contradiction. Decoder
+  log-probability is kept small because the model is small; grammar,
+  coherence and grounding carry the score.
+- **Grammar gate.** Hard breaks: a clipped ending (`s`, `t`, `d`, `m`, `re`,
+  `ve`, `ll`) after a determiner; a determiner + `notAfterDeterminer` word
+  (`the how`, `a be`); wrong article (`a elephant`, `an table`); `a`/`an` with
+  a mass noun (`a money`, `an air`); `a`/`an` + plural (`a videos`; `fish` and
+  `sheep` are exempt); `is`/`was` + plural; two determiners; `are been`;
+  pronoun and noun number agreement; a dangling end (`... the.`, `... was.`);
+  a content word three times. Soft breaks (score 1 − 0.25 each): determiner +
+  adjective with no noun after it (`a domestic.`), conjunction + preposition,
+  `was not.`. The same article and determiner rules prune choices while
+  drawing, and a drawn tail is trimmed before the gate sees it.
 - **Definition shape.** The linking-verb push right after the subject is 4.0
-  logits (was 2.0, then 3.0).
-- **Grounded claim plan.** For a `what/who is/are/was/were` question the loop
-  looks up a solid `is-a` fact of the subject, builds `X is a/an Y.`, runs it
-  through the decoder to get its teacher-forced mean log-probability, and
-  scores it with the same `finalizeAttempt` as drawn attempts. It only wins
-  when it scores best; `trace` says `plan claim (kept)` when it does. On the
-  352k snapshot it rarely wins because the decoder rarely expects that exact
-  short sentence, so its `lpNorm` is low.
+  logits; EOS is allowed only after 3 words, a verb and no dangling end, with a
+  +1.5 logit bonus when two content words are already used.
+- **Plans.** For a definition question, `tell`, `why`, `how` and `compare`
+  prompts the loop builds up to two planned sentences and scores each with
+  `finalizeAttempt` like a drawn attempt. The claim plan takes a provable
+  outgoing `is-a` fact whose subject is the prompt subject, skips self,
+  vowelless, non-vocab and noisy objects, and builds `X is/are a/an Y.` or a
+  bare quality frame (`Cat is domestic.`). Its teacher-forced log-probability
+  skips tokens outside the 4,096-word vocabulary (the closing `.` used to fail
+  the whole plan). The evidence plan takes the top grounded neighbour
+  (neighbour weight ≥ 0.30, evidence ≥ 0.15) and uses the same frames
+  (`Sky is blue.`, `Whale is a fish.`). A typed claim is preferred unless the
+  evidence plan scores 0.05 higher. The plan is a general frame, not a stored
+  answer; a drawn attempt can still beat it. `trace` says `plan (kept)`.
 
 ### 8.3 Measured result
 
-Same model (352,486-step snapshot), 24 fixed prompts, 3 fixed seeds each,
-`tools/reply_bench.cpp`:
+This section records the earlier round on the 352,486-step snapshot, 24 fixed
+prompts, 3 fixed seeds each, `tools/reply_bench.cpp`. The current loop and its
+measured result are in §12.
 
 | metric | before | after | delta |
 |---|---:|---:|---:|
@@ -709,6 +728,89 @@ and grounding 0.83. The model weights and semantic web are unchanged;
 `reply_bench` against the baseline gives coverage 0.991, valid 1.000, coherence
 1.000, quality 0.840 (was 0.866; the lower score is the honest cost of
 counting broken grammar).
+
+---
+
+## 12. What limited the decoder and where the replies stand now
+
+The reply loop was rebuilt in `src/palm_bridge.cpp` and `src/palm_bridge.h`.
+The raw decoder is fluent but generic on a 836k-parameter model (4,096 words,
+390,173 steps, loss 3.391): asked "what is a cat?" it produced common frames
+such as "Cat is an american actor." / "a american actress", and given the old
+reply loop it produced "Cat is a part of the where you are not to be." Six
+limits caused that:
+
+1. **The coherence metric was easy to satisfy.** Relation labels (`part`,
+   `kind`, `type`, `cause`, `opposite`) and most glue words were left out of
+   the content check, and `coherenceOf` walked unbounded link chains, so
+   `ocean → indian → team → season` scored 1.00.
+2. **Weak links and a high evidence bar.** Web links below weight 0.25 were
+   accepted, while the grounded set demanded weight ≥ 0.45, which left most
+   prompts with only the subject word grounded (cat had only {cat}).
+3. **The claim plan was always rejected.** The closing `.` is not in the decoder
+   vocabulary, so `buildClaimAttempt` returned false whenever any token was
+   missing; it also accepted incoming triples (`machine is-a computer` gave
+   "Machine is a computer.").
+4. **The gate saw untrimmed tails.** Attempts were judged before the hanging
+   tail was trimmed, so a gate fail was cleaned up after the decision.
+5. **No grammar checks for common breaks.** Nothing rejected `a/an + plural`,
+   `a money`, `is/was + plural`, `a + adjective` with no noun, or a dangling
+   end, and `Dog is mammal.` / `Cat is a domestic.` passed as clean.
+6. **Decoder log-probability led the score (0.36).** Fluent word soup with high
+   `lp` could beat a clean short sentence.
+
+What changed: relation labels now count as content; coherence uses only
+direct web neighbours (weight ≥ 0.25) of prompt/derived or grounded core
+words with no chains; the evidence threshold is 0.15 and links below 0.25 are
+ignored; the claim plan skips missing-vocab tokens and incoming triples; drawn
+tails are trimmed before the gate; the grammar gate and draw guard enforce the
+rules above; and a general evidence plan (`S is <quality>.` / `S is a/an <noun>.`)
+sits beside the claim plan. The score now gives most weight to grammar (0.23)
+and coherence (0.24), then grounding (0.17) and coverage (0.16), with decoder
+`lp` at 0.06 and a 0.05 planned bonus. No reply is stored per prompt; every
+plan is a frame filled from a learned web claim or grounded evidence.
+
+Measured on `model/palm.bin` (390,173 steps, loss 3.391), 24 prompts, 3 runs
+each, old baseline vs this loop:
+
+| metric | old baseline | now | delta |
+|---|---:|---:|---:|
+| coverage | 0.991 | 0.949 | −0.042 |
+| valid | 1.000 | 1.000 | +0.000 |
+| subject_first | 1.000 | 1.000 | +0.000 |
+| link_second | 1.000 | 1.000 | +0.000 |
+| length | 11.93 | 5.38 | −6.55 |
+| lp | 0.746 | 0.256 | −0.490 |
+| grounding | 0.637 | 0.898 | +0.261 |
+| coherence | 1.000 | 1.000 | +0.000 |
+| quality | 0.866 | 0.875 | +0.009 |
+
+The coherence value is 1.000 under both metrics, but the new metric is
+stricter (labels count and chains are gone), so the old 1.000 was partly an
+artefact of the chain rule. `quality` uses a new formula, so its delta is not
+like-for-like either; grounding, length and the replies below are direct
+observations. The lower coverage comes from short plans that answer one word
+of a two-word prompt ("Internet is a network." for "how does the internet
+work?"). Examples from the fixed bench:
+
+| prompt | old reply | new reply |
+|---|---|---|
+| what is a cat? | Cat is a part of the where you are not to be. | Cat is domestic. |
+| what is a dog? | Dog are not the there is a part of the where it is. | Dog is a mammal. |
+| what is a machine? | Machine was a part of the where he was. | Machine is a computer. |
+| what is a whale? | Whale is a part of the fish in the where he is. | Whale is a fish. |
+| tell me about a city | City is a part of the place of a group of species. | City is a place. |
+| why is the sky blue? | Sky blue was the part of the where it was to be. | Sky is blue. |
+| how does the internet work? | Internet was a work in the we were at the which he was. | Internet is a network. |
+
+The remaining weak spots come from the learned web, not from canned text:
+"House is an eyesore.", "Ocean is atlantic.", "Man is a philanthropist." and
+"Computer is an invention." are all grounded in the corpus, and the
+non-definition prompts are still drawn: "Time was the hollywood of a champion
+and the elapsed.", "Work is the independent of the screen.", "Whale is a fish."
+is the corpus's claim (it is not zoologically correct). A human judge would
+still find many replies thin or odd; they are short, grammatical, on-topic
+sentences from the learned web, not encyclopedia answers.
 
 ---
 

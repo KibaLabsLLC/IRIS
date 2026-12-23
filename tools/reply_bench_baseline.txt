@@ -3,28 +3,28 @@
 # mean: coverage valid subject_first link_second link_prompts length lp grounding quality coherence
 # prompt: index coverage valid subject_first link_second length lp grounding quality reply0 prompt coherence
 meta	model=model/palm.bin	steps=390173	loss=3.3914	vocab=4096	prompts=24	runs=3
-mean	coverage=0.9907	valid=1.0000	subject_first=1.0000	link_second=1.0000	link_prompts=14	length=11.9306	lp=0.7457	grounding=0.6370	quality=0.8657	coherence=1.0000
-prompt	1	1.0000	1.0000	1.0000	1.0000	12.6667	0.7872	0.5000	0.8734	Cat is a part of the where you are not to be.	what is a cat?	1
-prompt	2	1.0000	1.0000	1.0000	1.0000	12.3333	0.7534	0.4167	0.8671	Dog are not the there is a part of the where it is.	what is a dog?	1
-prompt	3	1.0000	1.0000	1.0000	1.0000	11.6667	0.8465	0.2444	0.8715	Computer is a part of the film to be an where she is.	what is a computer?	1
-prompt	4	1.0000	1.0000	1.0000	1.0000	11.3333	0.7878	0.4444	0.8664	Machine was a part of the where he was.	what is a machine?	1
-prompt	5	1.0000	1.0000	1.0000	1.0000	11.6667	0.7150	0.5278	0.8510	Ocean is a kind of an by a were the part.	what is the ocean?	1
-prompt	6	1.0000	1.0000	1.0000	0.0000	11.3333	0.7275	0.5833	0.8227	Ocean is the part of the pacific and that is a kind.	tell me about the ocean	1
-prompt	7	1.0000	1.0000	1.0000	0.0000	12.3333	0.7390	0.6667	0.8110	Sky blue was the part of the where it was to be.	why is the sky blue?	1
-prompt	8	1.0000	1.0000	1.0000	0.0000	12.3333	0.6960	0.7778	0.8617	Internet was a work in the we were at the which he was.	how does the internet work?	1
-prompt	9	1.0000	1.0000	1.0000	1.0000	12.3333	0.8533	0.5889	0.9321	Whale is a part of the fish in the where he is.	what is a whale?	1
-prompt	10	1.0000	1.0000	1.0000	1.0000	11.3333	0.7604	0.8889	0.9343	Man is a matter with you she was the right to be.	what is a man?	1
-prompt	11	1.0000	1.0000	1.0000	1.0000	11.3333	0.7385	0.6111	0.8953	House was the where we were in the they could not be.	what is a house?	1
-prompt	12	1.0000	1.0000	1.0000	1.0000	11.3333	0.7616	0.6667	0.8859	Work is a part of the where you are.	what is work?	1
-prompt	13	1.0000	1.0000	1.0000	1.0000	10.3333	0.8262	0.3000	0.8864	Film is a part of the drama series by the season.	what is a film?	1
-prompt	14	1.0000	1.0000	1.0000	1.0000	12.3333	0.7358	0.5833	0.9046	Music is a part of a kind of an by the form.	what is music?	1
-prompt	15	1.0000	1.0000	1.0000	1.0000	12.3333	0.7721	0.5222	0.8958	Love is a part of the film where it is in and may.	what is love?	1
-prompt	16	1.0000	1.0000	1.0000	1.0000	12.0000	0.6691	0.6667	0.8525	Time was the cause of her and she was not.	what is time?	1
-prompt	17	1.0000	1.0000	1.0000	0.0000	11.6667	0.6519	0.7222	0.8002	Ships are not a sail to the ship's and that is.	how do ships sail?	1
-prompt	18	1.0000	1.0000	1.0000	1.0000	12.0000	0.7139	0.5556	0.8542	Country is a part of the air that can be so.	what is a country?	1
-prompt	19	1.0000	1.0000	1.0000	0.0000	12.6667	0.7625	0.7833	0.8947	City is a part of the place of a group of species.	tell me about a city	1
-prompt	20	1.0000	1.0000	1.0000	0.0000	11.3333	0.7497	1.0000	0.8616	People are not as a books or an read.	why do people read books?	1
-prompt	21	1.0000	1.0000	1.0000	0.0000	12.6667	0.7507	0.7833	0.8604	Man and money is the matter with a kind of a small.	why does a man want money?	1
-prompt	22	1.0000	1.0000	1.0000	0.0000	11.6667	0.6554	1.0000	0.8640	Father is a love man and he will not be so money.	why does a father love money?	1
-prompt	23	0.7778	1.0000	1.0000	0.0000	12.6667	0.7411	0.5111	0.7949	Love is a film directed and the type of the relate who are.	how does love relate to a film?	1
-prompt	24	1.0000	1.0000	1.0000	0.0000	12.6667	0.7026	0.9444	0.8338	Compare father and whale and a man in the matter with his can.	compare a father and a whale	1
+mean	coverage=0.9491	valid=1.0000	subject_first=1.0000	link_second=1.0000	link_prompts=14	length=5.3750	lp=0.2563	grounding=0.8981	quality=0.8748	coherence=1.0000
+prompt	1	1.0000	1.0000	1.0000	1.0000	3.0000	0.0000	1.0000	0.9200	Cat is domestic.	what is a cat?	1
+prompt	2	1.0000	1.0000	1.0000	1.0000	4.0000	0.0000	1.0000	0.9333	Dog is a mammal.	what is a dog?	1
+prompt	3	1.0000	1.0000	1.0000	1.0000	4.0000	0.0000	1.0000	0.9280	Computer is an invention.	what is a computer?	1
+prompt	4	1.0000	1.0000	1.0000	1.0000	4.0000	0.0000	1.0000	0.9200	Machine is a computer.	what is a machine?	1
+prompt	5	1.0000	1.0000	1.0000	1.0000	3.0000	0.0000	1.0000	0.9200	Ocean is atlantic.	what is the ocean?	1
+prompt	6	1.0000	1.0000	1.0000	0.0000	3.0000	0.0000	1.0000	0.8900	Ocean is atlantic.	tell me about the ocean	1
+prompt	7	1.0000	1.0000	1.0000	0.0000	3.0000	0.0000	1.0000	0.8900	Sky is blue.	why is the sky blue?	1
+prompt	8	0.5000	1.0000	1.0000	0.0000	4.0000	0.0000	1.0000	0.8300	Internet is a network.	how does the internet work?	1
+prompt	9	1.0000	1.0000	1.0000	1.0000	4.0000	0.0000	1.0000	0.9280	Whale is a fish.	what is a whale?	1
+prompt	10	1.0000	1.0000	1.0000	1.0000	4.0000	0.0521	1.0000	0.9311	Man is a philanthropist.	what is a man?	1
+prompt	11	1.0000	1.0000	1.0000	1.0000	4.0000	0.0000	1.0000	0.9400	House is an eyesore.	what is a house?	1
+prompt	12	1.0000	1.0000	1.0000	1.0000	7.0000	0.9106	0.3333	0.7538	Work is the independent of the screen.	what is work?	1
+prompt	13	1.0000	1.0000	1.0000	1.0000	3.0000	0.0133	1.0000	0.9408	Film is visual.	what is a film?	1
+prompt	14	1.0000	1.0000	1.0000	1.0000	4.0000	0.0000	1.0000	0.9333	Music is a form.	what is music?	1
+prompt	15	1.0000	1.0000	1.0000	1.0000	4.0000	0.1469	1.0000	0.9388	Love is a mix.	what is love?	1
+prompt	16	1.0000	1.0000	1.0000	1.0000	9.6667	0.7732	0.2500	0.7064	Time was the hollywood of a champion and the elapsed.	what is time?	1
+prompt	17	1.0000	1.0000	1.0000	0.0000	8.0000	0.6637	0.6111	0.8020	Ships are not a sail to the whale.	how do ships sail?	1
+prompt	18	1.0000	1.0000	1.0000	1.0000	9.0000	0.7804	0.6111	0.8307	Country is a service of the air.	what is a country?	1
+prompt	19	1.0000	1.0000	1.0000	0.0000	4.0000	0.0108	1.0000	0.9006	City is a place.	tell me about a city	1
+prompt	20	1.0000	1.0000	1.0000	0.0000	9.6667	0.7881	1.0000	0.8423	People who are not the books of this read.	why do people read books?	1
+prompt	21	0.8333	1.0000	1.0000	0.0000	6.6667	0.5097	0.9167	0.8387	Man and money is the matter with a friend.	why does a man want money?	1
+prompt	22	0.8889	1.0000	1.0000	0.0000	9.0000	0.5851	0.9167	0.8258	Father love for a man to be the money.	why does a father love money?	1
+prompt	23	0.5556	1.0000	1.0000	0.0000	5.3333	0.3207	0.9167	0.8153	Love is a mix.	how does love relate to a film?	1
+prompt	24	1.0000	1.0000	1.0000	0.0000	9.6667	0.5966	1.0000	0.8351	Compare father and his man is a whale.	compare a father and a whale	1

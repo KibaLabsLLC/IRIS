@@ -58,6 +58,9 @@ double g_boot_seconds = 0.0;
 std::mutex g_tuning_mu;
 Tuning g_tuning;
 
+// Evidence weight a word needs to count as grounded for the topic.
+constexpr double kGroundEvidence = 0.15;
+
 // Preload state: every decoder token is put in the semantic web and grounded
 // on the Perlin island once, before the first reply.
 std::mutex g_preload_mu;
@@ -201,9 +204,193 @@ const std::unordered_set<std::string>& notAfterDeterminer() {
         "then", "so", "what", "who", "whom", "whose", "which", "why", "how",
         "when", "where", "i", "you", "he", "she", "it", "we", "they", "me",
         "him", "us", "them", "my", "your", "his", "her", "its", "our", "their",
-        "this", "that", "these", "those", "there", "here"
+        "this", "that", "these", "those", "there", "here", "very", "more", "most",
+        "also", "too", "only", "just"
     };
     return s;
+}
+
+// Relation labels: real nouns in a reply ("a kind of fish"), but also the
+// frame of a definition. As content words they must earn their place like any
+// other noun; they are not free filler.
+const std::unordered_set<std::string>& relationLabels() {
+    static const std::unordered_set<std::string> s = {"kind", "part", "cause", "opposite",
+                                                           "type"};
+    return s;
+}
+
+bool wantsAn(const std::string& w) {
+    if (w.empty()) return false;
+    const char c = (char)std::tolower((unsigned char)w[0]);
+    if (c != 'a' && c != 'e' && c != 'i' && c != 'o' && c != 'u') return false;
+    static const char* const keepA[] = {"uni", "use", "usu", "eu", "one"};
+    for (const char* p : keepA)
+        if (w.rfind(p, 0) == 0) return false;
+    return true;
+}
+
+bool silentH(const std::string& w) {
+    static const char* const h[] = {"hour", "honest", "honor", "honour", "heir"};
+    for (const char* p : h)
+        if (w.rfind(p, 0) == 0) return true;
+    return false;
+}
+
+// Nouns that do not take "a"/"an": "a money", "a information".
+const std::unordered_set<std::string>& noArticle() {
+    static const std::unordered_set<std::string> s = {
+        "money", "information", "advice", "furniture", "luggage", "baggage", "knowledge",
+        "research", "health", "weather", "traffic", "rice", "bread", "milk", "sugar",
+        "salt", "music", "evidence", "homework", "clothing", "jewelry", "jewellery", "fun",
+        "happiness", "sadness", "anger", "fear", "peace", "war", "news", "air"
+    };
+    return s;
+}
+
+// "a elephant" / "an table" / "a hour" are wrong articles.
+bool articleMismatch(const std::string& art, const std::string& next) {
+    if (next.empty() || !std::isalpha((unsigned char)next[0])) return false;
+    if ((art == "a" || art == "an") && noArticle().count(next)) return true;
+    if (art == "a") return wantsAn(next) && !silentH(next);
+    if (art == "an") return !wantsAn(next) && !silentH(next);
+    return false;
+}
+
+// Words that cannot end a sentence: determiners, auxiliaries, prepositions,
+// conjunctions and question words all ask for a word after them.
+const std::unordered_set<std::string>& danglingEnd() {
+    static const std::unordered_set<std::string> s = {
+        "the", "a", "an", "this", "that", "these", "those", "my", "your", "his",
+        "her", "its", "our", "their", "i", "me", "him", "us", "them", "and", "or",
+        "but", "of", "to", "in", "on",
+        "at", "for", "with", "by", "from", "as", "than", "then", "is", "are",
+        "was", "were", "am", "be", "been", "being", "do", "does", "did", "have",
+        "has", "had", "can", "could", "will", "would", "shall", "should", "may",
+        "might", "must", "not", "if", "because", "very", "more", "most", "what",
+        "who", "whom", "whose", "which", "why", "how", "when", "where"
+    };
+    return s;
+}
+
+// Nouns that take a plural verb without an -s, and a few words that end in
+// -s but are singular. Used by the simple subject-verb agreement check.
+const std::unordered_set<std::string>& pluralInvariant() {
+    static const std::unordered_set<std::string> s = {
+        "people", "police", "cattle", "men", "women", "children", "mice", "feet",
+        "teeth", "fish", "sheep", "media", "data", "you", "we", "they", "there",
+        "these", "those", "all", "both", "many", "few", "some", "other", "others",
+        "always", "never", "often", "sometimes", "still", "also", "just", "only",
+        "not", "who", "which", "that"
+    };
+    return s;
+}
+
+const std::unordered_set<std::string>& singularS() {
+    static const std::unordered_set<std::string> s = {
+        "this", "its", "his", "us", "news", "series", "species", "physics",
+        "mathematics", "politics", "economics", "ethics", "means", "gas", "bus", "lens",
+        "chaos", "cosmos", "always", "sometimes", "perhaps", "towards", "besides",
+        "across", "christmas", "tennis", "jeans", "paris", "athens", "texas", "kansas"
+    };
+    return s;
+}
+
+// A word that closes a sentence when it is left hanging: determiners,
+// auxiliaries, prepositions, conjunctions, pronouns and question words.
+const std::unordered_set<std::string>& hangingWords() {
+    static const std::unordered_set<std::string> s = {
+        "the", "a", "an", "and", "or", "but", "that", "which", "who", "whom",
+        "whose", "when", "where", "why", "how", "what", "this", "these", "those",
+        "its", "his", "her", "their", "your", "my", "our", "he", "she", "it",
+        "they", "we", "you", "of", "to", "in", "on", "at", "for", "with",
+        "by", "from", "as", "be", "been", "being", "am", "is", "are", "was",
+        "were", "do", "does", "did", "have", "has", "had", "can", "could", "will",
+        "would", "shall", "should", "may", "might", "must", "not", "very"
+    };
+    return s;
+}
+
+void trimTail(std::vector<std::string>& out) {
+    while (!out.empty() && isPunctToken(out.back()) && out.back() != "." &&
+           out.back() != "!" && out.back() != "?")
+        out.pop_back();
+    while (out.size() > 3 && hangingWords().count(out.back())) out.pop_back();
+}
+
+bool looksPlural(const std::string& w) {
+    if (w.empty()) return false;
+    // "fish" and "sheep" take a plural verb but also take "a"/"an".
+    if (w == "fish" || w == "sheep") return false;
+    if (pluralInvariant().count(w)) return true;
+    if (singularS().count(w)) return false;
+    if (w.size() > 3 && w.ends_with("s") && !w.ends_with("ss")) return true;
+    return false;
+}
+
+// A quality word is used without an article: "cat is domestic", "sky is blue".
+// The test is a suffix rule plus the common short qualities that have no
+// telling ending.
+bool looksAdjective(const std::string& w) {
+    static const std::unordered_set<std::string> common = {
+        "blue", "wide", "hard", "old", "new", "good", "great", "little", "small",
+        "large", "big", "long", "short", "high", "low", "white", "black", "red", "dark",
+        "light", "young", "hot", "cold", "warm", "dry", "wet", "full", "empty", "open",
+        "closed", "free", "real", "true", "false", "main", "top", "best", "better",
+        "worse", "own", "same", "other", "silent", "quiet", "loud", "clean", "dirty",
+        "safe", "sure", "ready", "able", "living", "dead", "human", "natural", "modern",
+        "ancient", "common", "single", "whole", "half", "public", "private", "local",
+        "national", "general", "special", "certain", "strong", "weak", "soft", "heavy",
+        "thin", "thick", "deep", "shallow", "bright", "plain", "simple", "easy",
+        "difficult", "possible", "important", "different", "similar", "poor", "rich", "happy",
+        "sad", "angry", "afraid", "glad", "sorry", "fine", "nice", "kind", "wild", "tame",
+        "alive", "alone", "popular", "famous", "right", "wrong", "early", "late", "final",
+        "present", "past", "future", "former", "latter"
+    };
+    if (common.count(w)) return true;
+    if (w.size() < 4) return false;
+    static const char* const suffixes[] = {"ical", "ic", "ial", "ual", "ious", "ous",
+                                           "ive", "able", "ible", "ful", "less", "ish", "ary",
+                                           "ory", "ant", "ent", "ed", "ing"};
+    static const std::unordered_set<std::string> notIsh = {
+        "radish", "vanish", "finish", "publish", "punish", "furnish", "flourish", "abolish",
+        "accomplish", "astonish", "diminish", "establish", "extinguish", "perish", "polish"
+    };
+    for (const char* s : suffixes) {
+        const std::size_t k = std::string(s).size();
+        if (w.size() > k && w.compare(w.size() - k, k, s) == 0) {
+            // "fish", "dish", "wish" and verbs like "publish" are not qualities.
+            if (std::string(s) == "ish" && (w.size() < 6 || notIsh.count(w))) continue;
+            return true;
+        }
+    }
+    return false;
+}
+
+// A token with no vowel is an abbreviation or noise ("pdf", "tv"); it is not
+// a good word for a plain definition.
+bool hasVowel(const std::string& w) {
+    for (char c : w) {
+        if (c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u' || c == 'y') return true;
+    }
+    return false;
+}
+// "dog are", "ships is": the simple number check for a non-pronoun subject.
+bool numberMismatch(const std::string& subject, const std::string& verb) {
+    if (subject.empty()) return false;
+    if (verb == "are" || verb == "were") {
+        if (subjectPronouns().count(subject)) return false;
+        if (pluralInvariant().count(subject)) return false;
+        return !looksPlural(subject);
+    }
+    if (verb == "is" || verb == "was") {
+        if (subject == "i" || subject == "you" || subject == "he" || subject == "she" ||
+            subject == "it")
+            return false;
+        if (subject == "we" || subject == "they") return true;
+        if (singularS().count(subject)) return false;
+        return looksPlural(subject);
+    }
+    return false;
 }
 
 const std::unordered_set<std::string>& badStarts() {
@@ -229,13 +416,13 @@ const std::unordered_set<std::string>& glueWords() {
     return s;
 }
 
-// Relation labels are connector words, not content words.
+// Content words carry the meaning of a reply. Glue words and punctuation do
+// not; relation labels ("part", "kind", "cause") do, so they cannot be used
+// as free filler between a determiner and a clause.
 bool isContentWord(const std::string& t) {
     if (t.empty() || isPunctToken(t)) return false;
     if (glueWords().count(t)) return false;
-    static const std::unordered_set<std::string> labels = {"kind", "part", "cause", "opposite",
-                                                           "type"};
-    return labels.count(t) == 0;
+    return true;
 }
 
 // Web neighbours of a word (any relation), cached per thread.
@@ -246,29 +433,51 @@ const std::unordered_set<std::string>& webLinks(const std::string& w) {
     if (cache.size() > 16384) cache.clear();
     std::unordered_set<std::string> set;
     try {
-        for (const auto& nb : Web::get().neighbours(w, 24)) set.insert(nb.first);
+        // Only a real web tie counts (weight >= 0.25); a trace of co-occurrence
+        // from dialogue ("cat said") is not a link to the topic.
+        for (const auto& nb : Web::get().neighbours(w, 24))
+            if (nb.second >= 0.25) set.insert(nb.first);
     } catch (...) {}
     return cache.emplace(w, std::move(set)).first->second;
 }
 
 // Coherence: each content word of the reply must sit in the topic (prompt,
 // derived fact or web evidence) or follow the content word before it, and that
-// word must itself be anchored. Returns the share of content words that pass.
+// word must itself be anchored. A relation label ("kind", "part") may stand
+// on the noun after it: "whale is a kind of fish". Returns the share of content
+// words that pass.
 double coherenceOf(const std::vector<std::string>& words,
                    const std::unordered_set<std::string>& promptSet,
                    const std::unordered_set<std::string>& derivedSet,
                    const std::unordered_set<std::string>& groundedSet) {
     int content = 0, coherent = 0;
-    std::string prev;
-    bool prevAnchored = false;
-    for (const auto& w : words) {
+    auto inTopic = [&](const std::string& w) {
+        return promptSet.count(w) || derivedSet.count(w) || groundedSet.count(w);
+    };
+    // A word is tied to the core of the prompt when the web links it straight
+    // to a prompt or derived word. Longer chains are not enough: a chain of
+    // links can walk from "ocean" to "team" to "season" and leave the topic.
+    auto coreLink = [&](const std::string& w) {
+        for (const auto& t : promptSet)
+            if (webLinks(t).count(w) != 0) return true;
+        for (const auto& t : derivedSet)
+            if (webLinks(t).count(w) != 0) return true;
+        return false;
+    };
+    auto anchored = [&](const std::string& w) { return inTopic(w) || coreLink(w); };
+    for (std::size_t i = 0; i < words.size(); ++i) {
+        const std::string& w = words[i];
         if (!isContentWord(w)) continue;
         ++content;
-        const bool topic = promptSet.count(w) || derivedSet.count(w) || groundedSet.count(w);
-        const bool linked = prevAnchored && !prev.empty() && webLinks(prev).count(w);
-        if (topic || linked) ++coherent;
-        prev = w;
-        prevAnchored = topic || linked;
+        bool ok = anchored(w);
+        if (!ok && relationLabels().count(w)) {
+            for (std::size_t j = i + 1; j < words.size(); ++j) {
+                if (!isContentWord(words[j])) continue;
+                ok = anchored(words[j]);
+                break;
+            }
+        }
+        if (ok) ++coherent;
     }
     return content > 0 ? (double)coherent / (double)content : 0.0;
 }
@@ -332,6 +541,7 @@ struct Attempt {
     double derived = 0.0;   // share of derived facts whose words the reply uses
     int violations = 0;     // rule-engine contradictions
     bool valid = false;
+    bool planned = false;   // built from a web claim or grounded evidence
 };
 
 // Words that make a clause a sentence: an auxiliary or a common verb, or a
@@ -371,7 +581,35 @@ GrammarBreaks grammarBreaks(const std::vector<std::string>& w) {
         // no "the's".
         if (det.count(w[i - 1]) && isClippedEnding(w[i])) ++g.hard;
         // "the how", "a be", "my not": the determiner has no noun after it.
-        if (det.count(w[i - 1]) && notAfterDeterminer().count(w[i])) ++g.soft;
+        if (det.count(w[i - 1]) && notAfterDeterminer().count(w[i])) ++g.hard;
+        // "a elephant", "an table".
+        if (articleMismatch(w[i - 1], w[i])) ++g.hard;
+        // "a videos", "a dogs": no plural noun behind a singular article.
+        if ((w[i - 1] == "a" || w[i - 1] == "an") && looksPlural(w[i])) ++g.hard;
+        // "is videos", "was ships": a singular be-verb takes no plural noun.
+        if ((w[i - 1] == "is" || w[i - 1] == "was") && isContentWord(w[i]) &&
+            looksPlural(w[i]) && !pluralInvariant().count(w[i]) && !singularS().count(w[i]))
+            ++g.hard;
+        // "a domestic.", "the red and": an adjective behind a determiner
+        // needs a noun after it. ("a big dog" passes; "a domestic" does not.)
+        if (det.count(w[i - 1]) && looksAdjective(w[i])) {
+            if (i + 1 >= w.size() || isPunctToken(w[i + 1]) ||
+                !isContentWord(w[i + 1]) || hangingWords().count(w[i + 1]) ||
+                looksAdjective(w[i + 1]))
+                ++g.soft;
+        }
+        // "and of", "or to": a conjunction joins words, not a preposition.
+        if ((w[i - 1] == "and" || w[i - 1] == "or" || w[i - 1] == "but") &&
+            (w[i] == "of" || w[i] == "to" || w[i] == "in" || w[i] == "for" ||
+             w[i] == "with" || w[i] == "by" || w[i] == "from"))
+            ++g.soft;
+    }
+    // A sentence cannot end on a determiner, auxiliary, preposition or
+    // conjunction: "... not to be.", "... of the.".
+    {
+        std::size_t end = w.size();
+        while (end > 0 && isPunctToken(w[end - 1])) --end;
+        if (end > 0 && danglingEnd().count(w[end - 1])) ++g.hard;
     }
     std::unordered_map<std::string, int> count;
     for (const auto& t : w) {
@@ -394,6 +632,9 @@ GrammarBreaks grammarBreaks(const std::vector<std::string>& w) {
         else if (s == "you" && (v == "is" || v == "was")) ++g.hard;
         else if ((s == "he" || s == "she" || s == "it") && (v == "are" || v == "were")) ++g.hard;
         else if ((s == "we" || s == "they") && (v == "is" || v == "was")) ++g.hard;
+        // "dog are", "ships is": noun number and be-verb agreement.
+        if ((v == "is" || v == "was" || v == "are" || v == "were") && numberMismatch(s, v))
+            ++g.hard;
     }
     // "was not." with no word after "not": the negation dangles.
     for (std::size_t i = 0; i + 2 < w.size(); ++i) {
@@ -518,10 +759,10 @@ void finalizeAttempt(Attempt& at, const std::unordered_set<std::string>& promptS
         at.violations = v;
     } catch (...) { at.violations = 0; }
 
-    // The decoder's own confidence leads. Then come: the prompt words the
-    // reply answers, the web grounding, the sentence shape, the coherence of
-    // the content words, the derived facts, one point for opening on the
-    // prompt's subject, and one for a linking verb right after the subject.
+    // A clean, topic-anchored sentence leads. The decoder is small, so its
+    // confidence is one signal among several rather than the main one: the
+    // sentence shape, the grammar score and an honest coherence score carry
+    // more weight than the decoder's mean log-probability.
     static const std::unordered_set<std::string> linkVerbs = {
         "is", "are", "was", "were", "has", "have", "had", "can", "will", "may",
         "means", "lives"
@@ -530,13 +771,17 @@ void finalizeAttempt(Attempt& at, const std::unordered_set<std::string>& promptS
         (!at.words.empty() && promptSet.count(at.words.front())) ? 1.0 : 0.0;
     const double linkSecond =
         (at.words.size() >= 2 && linkVerbs.count(at.words[1])) ? 1.0 : 0.0;
-    const double linkBonus = needLink ? 0.08 : 0.04;
-    // A sentence that runs past 12 words loses a little for every extra word:
-    // a coherent reply says one thing and stops.
-    const double overLength = at.words.size() > 12 ? (double)(at.words.size() - 12) : 0.0;
-    at.score = 0.36 * at.lpNorm + 0.21 * at.coverage + 0.13 * at.grounding +
-               0.13 * at.grammar + 0.05 * at.derived + 0.03 * subjectFirst +
-               linkBonus * linkSecond + 0.09 * at.coherence -
+    const double linkBonus = needLink ? 0.05 : 0.02;
+    // A sentence that runs past 8 words loses a little for every extra word:
+    // a coherent reply says one thing and stops. A planned sentence from a
+    // proven web claim or grounded evidence is credited a little over a drawn
+    // one, so a fact does not lose to a fluent guess. The decoder's
+    // log-probability carries little weight because the model is small; the
+    // grammar, coherence and grounding scores do most of the work.
+    const double overLength = at.words.size() > 8 ? (double)(at.words.size() - 8) : 0.0;
+    at.score = 0.06 * at.lpNorm + 0.16 * at.coverage + 0.17 * at.grounding +
+               0.23 * at.grammar + 0.24 * at.coherence + 0.02 * at.derived +
+               0.02 * subjectFirst + linkBonus * linkSecond + 0.05 * (at.planned ? 1.0 : 0.0) -
                0.015 * overLength - 0.40 * (double)at.violations;
 }
 
@@ -545,6 +790,7 @@ void finalizeAttempt(Attempt& at, const std::unordered_set<std::string>& promptS
 // only when it scores best.
 bool buildClaimAttempt(const std::string& subject, const std::vector<int>& promptIds,
                        const std::vector<std::string>& tokens, int V,
+                       const std::unordered_map<std::string, double>& evidence,
                        const std::unordered_set<std::string>& promptSet,
                        const std::unordered_set<std::string>& derivedSet,
                        const std::unordered_set<std::string>& groundedSet,
@@ -552,29 +798,37 @@ bool buildClaimAttempt(const std::string& subject, const std::vector<int>& promp
     if (subject.empty()) return false;
     Model& model = Model::get();
     std::string object;
+    double bestConf = -1.0;
+    double bestEv = -1.0;
     try {
         for (const auto& t : Web::get().lookup(subject, 16)) {
-            if (t.relation != "is-a") continue;
+            if (t.relation != "is-a" || t.subject != subject) continue;
             if (!isWordLike(t.object) || stopWords().count(t.object)) continue;
-            if (model.idOf(t.object) == model.unkId()) continue;
+            if (relationLabels().count(t.object) || notAfterDeterminer().count(t.object)) continue;
+            if (t.object == subject || !hasVowel(t.object)) continue;
             if (!Web::get().prove(subject, "is-a", t.object, nullptr, 1)) continue;
-            object = t.object;
-            break;
+            const auto eit = evidence.find(t.object);
+            const double ev = eit != evidence.end() ? eit->second : 0.0;
+            // Evidence weights within 0.05 count as a tie; the alphabetically
+            // first word breaks it so the pick is stable across runs.
+            if (t.confidence > bestConf + 1e-9 ||
+                (std::fabs(t.confidence - bestConf) <= 1e-9 &&
+                 (ev > bestEv + 0.05 ||
+                  (std::fabs(ev - bestEv) <= 0.05 && t.object < object)))) {
+                bestConf = t.confidence;
+                bestEv = ev;
+                object = t.object;
+            }
         }
     } catch (...) { return false; }
     if (object.empty()) return false;
-    auto takesAn = [](const std::string& w) {
-        if (w.empty()) return false;
-        const char c = (char)std::tolower((unsigned char)w[0]);
-        if (c != 'a' && c != 'e' && c != 'i' && c != 'o' && c != 'u') return false;
-        static const char* const keepA[] = {"uni", "use", "usu", "eu", "one"};
-        for (const char* p : keepA)
-            if (w.rfind(p, 0) == 0) return false;
-        return true;
-    };
     Attempt at;
-    at.words = {subject, "is", takesAn(object) ? "an" : "a", object, "."};
-    // Teacher-forced confidence under the decoder.
+    const std::string be = looksPlural(subject) ? "are" : "is";
+    if (looksAdjective(object)) at.words = {subject, be, object, "."};
+    else at.words = {subject, be, wantsAn(object) ? "an" : "a", object, "."};
+    // Teacher-forced confidence under the decoder. Words outside the decoder
+    // vocabulary (the closing ".") are left out of the score; they used to
+    // fail the whole plan, which kept every claim plan out of the loop.
     const int ctx = model.config().ctx > 0 ? model.config().ctx : 96;
     std::vector<int> ids = promptIds;
     double lpSum = 0.0;
@@ -582,18 +836,18 @@ bool buildClaimAttempt(const std::string& subject, const std::vector<int>& promp
     for (const auto& w : at.words) {
         if ((int)ids.size() > ctx - 1)
             ids.erase(ids.begin(), ids.begin() + ((int)ids.size() - (ctx - 1)));
-        std::vector<float> lg;
-        try { lg = model.logits(ids); } catch (...) { return false; }
-        if ((int)lg.size() != V) return false;
         int id = -1;
         for (int i = 0; i < V; ++i)
             if (tokens[(std::size_t)i] == w) { id = i; break; }
-        if (id < 0) return false;
+        if (id < 0) continue;
+        std::vector<float> lg;
+        try { lg = model.logits(ids); } catch (...) { break; }
+        if ((int)lg.size() != V) break;
         double mx = (double)lg[0];
         for (float v : lg) mx = std::max(mx, (double)v);
         double Z = 0.0;
         for (float v : lg) Z += std::exp((double)v - mx);
-        if (!(Z > 0.0) || !std::isfinite(Z)) return false;
+        if (!(Z > 0.0) || !std::isfinite(Z)) break;
         // Log-space probability: a very unlikely word makes the mean fall, it
         // does not throw the claim away.
         lpSum += (double)lg[(std::size_t)id] - mx - std::log(Z);
@@ -602,8 +856,101 @@ bool buildClaimAttempt(const std::string& subject, const std::vector<int>& promp
     }
     at.lp = lpN > 0 ? lpSum / (double)lpN : -6.0;
     at.lpNorm = clamp01((at.lp + 4.0) / 4.0);
+    at.planned = true;
     finalizeAttempt(at, promptSet, derivedSet, groundedSet, needPrompt, needLink);
     out = at;
+    return true;
+}
+
+// A short sentence from the strongest web evidence about the subject: the
+// subject, a linking verb, and one grounded word the web ties to it ("Cat is
+// domestic.", "Sky is blue."). It is a general frame, not a stored answer; the
+// decoder scores it and a drawn attempt can still beat it.
+bool buildEvidenceAttempt(const std::string& subject,
+                          const std::unordered_map<std::string, double>& evidence,
+                          const std::vector<int>& promptIds,
+                          const std::vector<std::string>& tokens, int V,
+                          const std::unordered_set<std::string>& promptSet,
+                          const std::unordered_set<std::string>& derivedSet,
+                          const std::unordered_set<std::string>& groundedSet,
+                          bool needPrompt, bool needLink, Attempt& out) {
+    if (subject.empty()) return false;
+    Model& model = Model::get();
+    struct Cand {
+        std::string word;
+        double link = 0.0;
+        double ev = 0.0;
+    };
+    std::vector<Cand> cands;
+    try {
+        for (const auto& nb : Web::get().neighbours(subject, 24)) {
+            const std::string& w = nb.first;
+            if (nb.second < 0.30) continue;
+            if (!isWordLike(w) || w.size() < 3 || !hasVowel(w)) continue;
+            if (stopWords().count(w) || glueWords().count(w) || whWords().count(w) ||
+                subjectPronouns().count(w) || auxiliaries().count(w) ||
+                determiners().count(w) || relationLabels().count(w))
+                continue;
+            auto it = evidence.find(w);
+            const double ev = it != evidence.end() ? it->second : 0.0;
+            if (ev < 0.15) continue;  // the word must be grounded evidence
+            cands.push_back({w, nb.second, ev});
+        }
+    } catch (...) { return false; }
+    if (cands.empty()) return false;
+    std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) {
+        if (a.ev != b.ev) return a.ev > b.ev;
+        return a.link > b.link;
+    });
+    if (cands.size() > 2) cands.resize(2);
+
+    const std::string be = looksPlural(subject) ? "are" : "is";
+    const int ctx = model.config().ctx > 0 ? model.config().ctx : 96;
+    Attempt best;
+    bool have = false;
+    auto scoreFrame = [&](const std::vector<std::string>& words, Attempt& at) {
+        at.words = words;
+        std::vector<int> ids = promptIds;
+        double lpSum = 0.0;
+        int lpN = 0;
+        for (const auto& w : at.words) {
+            if ((int)ids.size() > ctx - 1)
+                ids.erase(ids.begin(), ids.begin() + ((int)ids.size() - (ctx - 1)));
+            int id = -1;
+            for (int i = 0; i < V; ++i)
+                if (tokens[(std::size_t)i] == w) { id = i; break; }
+            if (id < 0) continue;
+            std::vector<float> lg;
+            try { lg = model.logits(ids); } catch (...) { break; }
+            if ((int)lg.size() != V) break;
+            double mx = (double)lg[0];
+            for (float v : lg) mx = std::max(mx, (double)v);
+            double Z = 0.0;
+            for (float v : lg) Z += std::exp((double)v - mx);
+            if (!(Z > 0.0) || !std::isfinite(Z)) break;
+            lpSum += (double)lg[(std::size_t)id] - mx - std::log(Z);
+            ++lpN;
+            ids.push_back(id);
+        }
+        at.lp = lpN > 0 ? lpSum / (double)lpN : -6.0;
+        at.lpNorm = clamp01((at.lp + 4.0) / 4.0);
+        at.planned = true;
+        finalizeAttempt(at, promptSet, derivedSet, groundedSet, needPrompt, needLink);
+    };
+    for (const auto& c : cands) {
+        // A quality word takes no article ("cat is domestic", "sky is blue");
+        // a count noun takes one ("machine is a computer"). A plural neighbour
+        // cannot stand there ("country is quadlings").
+        if (looksPlural(c.word)) continue;
+        Attempt at;
+        if (looksAdjective(c.word))
+            scoreFrame({subject, be, c.word, "."}, at);
+        else
+            scoreFrame({subject, be, wantsAn(c.word) ? "an" : "a", c.word, "."}, at);
+        if (at.valid && (!have || at.score > best.score)) { best = at; have = true; }
+    }
+    if (!have) return false;
+    out = best;
     return true;
 }
 
@@ -673,6 +1020,7 @@ bool buildSelfReportAttempt(const CognitiveField& field, const std::vector<int>&
     }
     at.lp = lpN > 0 ? lpSum / (double)lpN : -4.0;
     at.lpNorm = clamp01((at.lp + 4.0) / 4.0);
+    at.planned = true;
     finalizeAttempt(at, promptSet, derivedSet, groundedSet, needPrompt, needLink);
     out = at;
     return true;
@@ -703,6 +1051,7 @@ Attempt drawAttempt(const std::vector<std::string>& tokens, int V, int unk, int 
     std::unordered_map<int, float> prevProb;  // look-back: last step's top distribution
     double lpSum = 0.0;
     int lpN = 0;
+    int contentUsed = 0;
 
     std::vector<std::pair<double, int>> cand;
     cand.reserve((std::size_t)V);
@@ -719,16 +1068,15 @@ Attempt drawAttempt(const std::vector<std::string>& tokens, int V, int unk, int 
         at.words.push_back(tokens[(std::size_t)openId]);
         used[openId] = 1;
     }
-    // Coherence chain: the last content word written and whether it is
-    // anchored to the topic. A content word that joins neither the topic nor
-    // an anchored last content word pays the drift penalty.
-    std::string lastContent;
-    bool lastAnchored = false;
-    if (!at.words.empty() && isContentWord(at.words.front())) {
-        lastContent = at.words.front();
-        lastAnchored = promptSet.count(lastContent) || derivedSet.count(lastContent) ||
-                       groundedSet.count(lastContent);
-    }
+    // Words tied straight to the core of the prompt (the prompt words and
+    // their derived facts). The coherence guard allows only these words and
+    // the topic words themselves; a content word must earn its place.
+    std::unordered_set<std::string> coreLinks;
+    for (const auto& s : promptSet)
+        for (const auto& nb : webLinks(s)) coreLinks.insert(nb);
+    for (const auto& s : derivedSet)
+        for (const auto& nb : webLinks(s)) coreLinks.insert(nb);
+    if (!at.words.empty() && isContentWord(at.words.front())) ++contentUsed;
 
     for (int step = 0; step < maxNew; ++step) {
         std::vector<float> lg;
@@ -758,17 +1106,35 @@ Attempt drawAttempt(const std::vector<std::string>& tokens, int V, int unk, int 
         }
         static const std::unordered_set<int> tagIds = {Model::get().unkId(), Model::get().userTagId(),
                                                        Model::get().irisTagId(), Model::get().eosId()};
+        const bool verbSoFar = hasVerb(at.words);
         cand.clear();
         for (int id = 0; id < V; ++id) {
             if (id == unk || id == userTag || id == irisTag) continue;
-            if (id == eos && step < 3) continue;
+            if (id == eos) {
+                // End the sentence only when it is already a full clause.
+                if (at.words.size() < 3 || !verbSoFar) continue;
+                if (danglingEnd().count(at.words.back())) continue;
+            }
             const std::string& t = tokens[(std::size_t)id];
-            if (t.empty()) continue;
+            if (t.empty() || isPunctToken(t)) continue;
             if (at.words.empty() && step == 0 && badStarts().count(t)) continue;
             if (!lastWord.empty() && det.count(t) && det.count(lastWord)) continue;
             if (!lastWord.empty() && det.count(lastWord) && isClippedEnding(t)) continue;
-            // Auxiliary and pronoun agreement: never draw "are been" or
-            // "you is" / "he are".
+            // "the how", "a be", "my not": the determiner asks for a noun.
+            if (!lastWord.empty() && det.count(lastWord) && notAfterDeterminer().count(t))
+                continue;
+            // "a elephant", "an table".
+            if (!lastWord.empty() && articleMismatch(lastWord, t)) continue;
+            // "a videos": no plural noun behind a singular article.
+            if (!lastWord.empty() && (lastWord == "a" || lastWord == "an") &&
+                looksPlural(t))
+                continue;
+            // "is videos": a singular be-verb takes no plural noun.
+            if ((lastWord == "is" || lastWord == "was") && isContentWord(t) &&
+                looksPlural(t) && !pluralInvariant().count(t) && !singularS().count(t))
+                continue;
+            // Auxiliary and pronoun agreement: never draw "are been",
+            // "you is" / "he are" / "dog are".
             if (!lastWord.empty()) {
                 static const std::unordered_set<std::string> bePre = {
                     "is", "are", "was", "were", "am", "be"
@@ -780,8 +1146,14 @@ Attempt drawAttempt(const std::vector<std::string>& tokens, int V, int unk, int 
                     (t == "are" || t == "were")) continue;
                 if ((lastWord == "we" || lastWord == "they") &&
                     (t == "is" || t == "was")) continue;
+                if ((t == "is" || t == "was" || t == "are" || t == "were") &&
+                    numberMismatch(lastWord, t))
+                    continue;
             }
             double s = (double)lg[(std::size_t)id] + staticBias[(std::size_t)id];
+            // The end of a sentence is a real choice: a clause with a verb and
+            // at least one anchored content word after the subject can stop.
+            if (id == eos && verbSoFar && contentUsed >= 2) s += 1.5;
             // The prompt words are in reach at the start of the reply. After
             // that the decoder leads, so the sentence stays fluent.
             if (!tagIds.count(id)) {
@@ -808,15 +1180,13 @@ Attempt drawAttempt(const std::vector<std::string>& tokens, int V, int unk, int 
                 static const std::unordered_set<std::string> linkWords = {"is", "are", "was", "were"};
                 if (linkWords.count(t)) s += 4.0;
             }
-            // Coherence guard: content words stay on the topic or follow the
-            // anchored content word before them. In hard mode an ungrounded
+            // Coherence guard: every content word must be a topic word or
+            // directly tied to the prompt core. In hard mode an unanchored
             // content word is never drawn.
             if ((coherencePenalty > 0.0 || tun.coherenceHard) && isContentWord(t)) {
                 const bool topic = promptSet.count(t) || derivedSet.count(t) ||
                                    groundedSet.count(t);
-                const bool linked = lastAnchored && !lastContent.empty() &&
-                                    webLinks(lastContent).count(t) != 0;
-                if (!topic && !linked) {
+                if (!topic && !coreLinks.count(t)) {
                     if (tun.coherenceHard) continue;
                     s -= coherencePenalty;
                 }
@@ -919,20 +1289,16 @@ Attempt drawAttempt(const std::vector<std::string>& tokens, int V, int unk, int 
                                std::to_string(ids[ids.size() - 1]) + "," + std::to_string(id);
             seenQuad.insert(qkey);
         }
-        at.words.push_back(t);
-        if (isContentWord(t)) {
-            const bool topic = promptSet.count(t) || derivedSet.count(t) ||
-                               groundedSet.count(t);
-            const bool linked = lastAnchored && !lastContent.empty() &&
-                                webLinks(lastContent).count(t) != 0;
-            lastContent = t;
-            lastAnchored = topic || linked;
-        }
+        if (id != eos) at.words.push_back(t);
+        if (id != eos && isContentWord(t)) ++contentUsed;
         ids.push_back(id);
         if ((int)ids.size() > ctx) ids.erase(ids.begin(), ids.begin() + ((int)ids.size() - ctx));
         if (t == "." || t == "!" || t == "?") break;
     }
 
+    // Trim a hanging tail before the attempt is judged, so the gate and the
+    // reply see the same sentence.
+    trimTail(at.words);
     at.lp = lpN > 0 ? lpSum / (double)lpN : -6.0;
     at.lpNorm = clamp01((at.lp + 4.0) / 4.0);
     finalizeAttempt(at, promptSet, derivedSet, groundedSet, needPrompt, needLink);
@@ -1176,7 +1542,7 @@ std::string reply(const std::string& input, const CognitiveField& field,
         {
             std::vector<std::pair<std::string, double>> strong;
             for (const auto& [w, v] : evidence)
-                if (v >= 0.45 && w.size() > 1) strong.emplace_back(w, v);
+                if (v >= kGroundEvidence && w.size() > 1) strong.emplace_back(w, v);
             std::sort(strong.begin(), strong.end(), [](const auto& a, const auto& b) {
                 if (a.second != b.second) return a.second > b.second;
                 return a.first < b.first;
@@ -1337,7 +1703,7 @@ std::string reply(const std::string& input, const CognitiveField& field,
                     r.height = g.ground;
                 } catch (...) {}
             }
-            r.grounded = r.inWeb && r.hasHome && (r.topic || r.linked || r.evidence >= 0.45);
+            r.grounded = r.inWeb && r.hasHome && (r.topic || r.linked || r.evidence >= kGroundEvidence);
             if (r.grounded) ++scanWebGrounded;
             if (r.hasHome) ++scanHomes;
         }
@@ -1382,12 +1748,30 @@ std::string reply(const std::string& input, const CognitiveField& field,
                                                   derivedSet, groundedSet, needPrompt,
                                                   needLink, plan);
             } catch (...) { havePlan = false; }
-        } else if (needLink && openId >= 0) {
+        } else if (openId >= 0 && (needLink || inWords[0] == "tell" || inWords[0] == "why" ||
+                                  inWords[0] == "how" || inWords[0] == "compare")) {
+            const std::string& subject = tokens[(std::size_t)openId];
+            Attempt claim, evid;
+            bool haveClaim = false, haveEvid = false;
             try {
-                havePlan = buildClaimAttempt(tokens[(std::size_t)openId], promptIds, tokens, V,
-                                             promptSet, derivedSet, groundedSet, needPrompt,
-                                             needLink, plan);
-            } catch (...) { havePlan = false; }
+                haveClaim = buildClaimAttempt(subject, promptIds, tokens, V, evidence,
+                                              promptSet, derivedSet, groundedSet, needPrompt,
+                                              needLink, claim) && claim.valid;
+            } catch (...) { haveClaim = false; }
+            try {
+                haveEvid = buildEvidenceAttempt(subject, evidence, promptIds, tokens, V,
+                                                promptSet, derivedSet, groundedSet, needPrompt,
+                                                needLink, evid) && evid.valid;
+            } catch (...) { haveEvid = false; }
+            // A typed is-a claim is the stronger fact; web evidence replaces it
+            // only when it scores clearly better.
+            if (haveClaim && (!haveEvid || claim.score + 0.05 >= evid.score)) {
+                plan = claim;
+                havePlan = true;
+            } else if (haveEvid) {
+                plan = evid;
+                havePlan = true;
+            }
         }
         if (selfState) K = 0;  // no draws: the self-state sentence is the plan
 
@@ -1410,12 +1794,25 @@ std::string reply(const std::string& input, const CognitiveField& field,
                                      model.userTagId(), model.irisTagId(), promptIds,
                                      answerIds, openId,
                                      staticBias, scan, tun, promptSet, derivedSet, groundedSet,
-                                     needPrompt, needLink, tun.coherencePenalty, T, rng, 12);
+                                     needPrompt, needLink, tun.coherencePenalty, T, rng, 10);
             if (at.words.empty()) continue;
             if (!haveRaw || at.score > bestRaw.score) { bestRaw = at; haveRaw = true; }
             if (at.valid && at.violations == 0) {
                 if (!haveBest || at.score > best.score) { best = at; haveBest = true; }
             }
+        }
+        // When every attempt failed the gate, try a few more with the sampler
+        // open: a valid sentence is better than an unchecked fragment.
+        for (int a = 0; a < 10 && !haveBest; ++a) {
+            const double T = clampd(T0 + 0.05 * (double)a, 0.45, 1.15);
+            Attempt at = drawAttempt(tokens, V, model.unkId(), model.eosId(),
+                                     model.userTagId(), model.irisTagId(), promptIds,
+                                     answerIds, openId,
+                                     staticBias, scan, tun, promptSet, derivedSet, groundedSet,
+                                     needPrompt, needLink, tun.coherencePenalty, T, rng, 10);
+            if (at.words.empty()) continue;
+            if (!haveRaw || at.score > bestRaw.score) { bestRaw = at; haveRaw = true; }
+            if (at.valid && at.violations == 0) { best = at; haveBest = true; }
         }
         if (!haveRaw) return std::string();
         const Attempt& kept = haveBest ? best : bestRaw;
@@ -1428,14 +1825,7 @@ std::string reply(const std::string& input, const CognitiveField& field,
         }
         // A sentence ends on a content word, not on a hanging glue word such as
         // "and" or "the".
-        static const std::unordered_set<std::string> hanging = {
-            "the", "a", "an", "and", "or", "but", "that", "which", "who", "whom",
-            "whose", "when", "where", "why", "how", "what", "this", "these", "those",
-            "its", "his", "her", "their", "your", "my", "our", "he", "she", "it",
-            "they", "we", "you", "of", "to", "in", "on", "at", "for", "with",
-            "by", "from", "as"
-        };
-        while (out.size() > 3 && hanging.count(out.back())) out.pop_back();
+        trimTail(out);
         if (out.empty()) return std::string();
         const std::string lastTok = out.back();
         if (lastTok != "." && lastTok != "!" && lastTok != "?") out.push_back(".");
@@ -1629,7 +2019,7 @@ std::string reply(const std::string& input, const CognitiveField& field,
                               kept.lpNorm, kept.coverage, kept.grounding, kept.coherence,
                               kept.grammar, kept.derived, kept.violations,
                               relationTokensUsed.size(), treeLines.size(), treePruned,
-                              havePlan ? "claim" : "none", keptPlan ? " (kept)" : "",
+                              havePlan ? "plan" : "none", keptPlan ? " (kept)" : "",
                               (std::size_t)V, scanWebGrounded, scanHomes, z);
             g_last.last_trace = buf;
         }

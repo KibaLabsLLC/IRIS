@@ -80,7 +80,7 @@ struct Stats {
 // fixes without a rebuild.
 struct Tuning {
     double coherencePenalty = 6.0;    // logit penalty for an off-topic content word
-    bool coherenceHard = false;       // never draw an off-topic content word
+    bool coherenceHard = true;        // never draw an off-topic content word
     double glueRepeatPenalty = 1.2;   // per-repeat cost for a glue word
     double fourgramPenalty = 4.0;     // cost for repeating a 4-gram of the reply
     double lookback = 0.0;            // drift penalty from the previous step (0 = off)
