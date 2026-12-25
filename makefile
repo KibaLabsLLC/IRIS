@@ -100,7 +100,7 @@ C_MAGENTA := \033[35m
 
 .PHONY: all clean rebuild run debug release modules help install windows linux \
         check-deps install-zig setup-ui setup-training ui train corpus both-full \
-        complete-setup test-ui package
+        complete-setup test-ui package os os-check os-clean
 
 # ═══════════════════════════════════════════════════════════════════════
 # MAIN TARGETS
@@ -332,6 +332,15 @@ package: both build-ui
 	@cd $(UI_DIR) && dotnet publish -c Release -o ../release/IrisUI 2>/dev/null || true
 	@echo "$(C_GREEN)✓ Package created in release/$(C_RESET)"
 
+os:
+	@$(MAKE) -C os all
+
+os-check:
+	@$(MAKE) -C os check
+
+os-clean:
+	@$(MAKE) -C os clean
+
 # ═══════════════════════════════════════════════════════════════════════
 # HELP
 # ═══════════════════════════════════════════════════════════════════════
@@ -352,6 +361,8 @@ help:
 	@echo "  $(C_GREEN)make both$(C_RESET)              - Build both platforms"
 	@echo "  $(C_GREEN)make debug$(C_RESET)             - Debug build"
 	@echo "  $(C_GREEN)make release$(C_RESET)           - Release build"
+	@echo "  $(C_GREEN)make os$(C_RESET)                - Build the bare-metal companion ISO"
+	@echo "  $(C_GREEN)make os-check$(C_RESET)          - Validate the companion ISO"
 	@echo ""
 	@echo "$(C_CYAN)$(C_BOLD)🖥️  UI COMMANDS:$(C_RESET)"
 	@echo "  $(C_GREEN)make setup-ui$(C_RESET)          - Create .NET UI project"

@@ -659,6 +659,17 @@ terminal and the compact static mark is printed instead.
 
 ---
 
+## Bare-metal companion OS
+
+`make os` builds a separate 32-bit x86 ISO at `output/iris-os.iso`. The companion target has a GNU assembly BIOS bootloader, a freestanding C kernel, an animated VGA mode-13h 256-color GUI, PS/2 keyboard and mouse polling, and the existing seed corpora embedded in the image. It has no WebUI, network, or runtime dataset download path. The hosted C++ model and its `src/headspace.*` implementation remain unchanged; the companion GUI does not display the headspace. See [`os/README.md`](os/README.md) for build requirements, controls, and verification limits.
+
+```bash
+make os        # build the bootable ISO
+make os-check  # validate the ISO and embedded payloads
+```
+
+---
+
 ## Build
 
 Requirements: a C++23 compiler, `make`, ncurses (`libncurses-dev`), OpenMP.
@@ -762,6 +773,10 @@ src/
   win_console.h           console wrapper for the Windows build
   curses_compat.h         ncurses on Linux, the wrapper on Windows
 modules/                  optional Python helpers (not part of the build)
+os/                       bare-metal companion bootloader, C kernel, VGA GUI and input drivers
+tools/embed_datasets.py   build-time corpus packer for the companion ISO
+tools/make_iso.py         ISO9660 and El Torito image writer
+tools/os_check.py         companion ISO structure and payload checks
 ```
 
 ---
