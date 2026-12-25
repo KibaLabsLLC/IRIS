@@ -32,6 +32,10 @@ The GUI provides a keyboard input line, a mouse cursor, and corpus excerpts. Ent
 
 The current build embeds 5,963 sentences. The kernel decompresses and validates the payload in BSS, then serves sentences locally. Building the ISO therefore does not require network access, and running the companion kernel does not fetch datasets.
 
+## GitHub Actions release
+
+`.github/workflows/iris-iso.yml` builds and validates the ISO on branch pushes and pull requests, and uploads it as an Actions artifact. A release is created only for a pushed `v*` tag or a manual workflow dispatch with an existing `release_tag`. The release job uploads `iris-os.iso` to that tag's GitHub release and can replace the asset on a rerun. The workflow uses the GitHub token with write permission only in the release job.
+
 ## Run
 
 On a machine with QEMU installed, the image can be tried with:
