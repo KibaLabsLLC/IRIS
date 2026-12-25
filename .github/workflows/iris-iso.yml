@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - master
+      - "vibe/**"
     tags:
       - "v*"
   pull_request:
