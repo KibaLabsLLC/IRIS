@@ -1,0 +1,80 @@
+name: Build and publish ISO
+
+on:
+  push:
+    branches:
+      - master
+      - "vibe/**"
+    tags:
+      - "v*"
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing version tag to build and publish
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: iris-iso-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and validate ISO
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+          fetch-depth: 0
+      - name: Install 32-bit build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-multilib binutils make python3
+      - name: Build and check ISO
+        run: make os-check
+      - name: Upload ISO artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: iris-os
+          path: output/iris-os.iso
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish GitHub release
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+    steps:
+      - name: Download ISO artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: iris-os
+          path: release
+      - name: Publish ISO to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" release/iris-os.iso --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$RELEASE_TAG" release/iris-os.iso \
+              --repo "$GITHUB_REPOSITORY" \
+              --verify-tag \
+              --title "I.R.I.S $RELEASE_TAG" \
+              --notes "Built from release tag $RELEASE_TAG."
+          fi
