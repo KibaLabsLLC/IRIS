@@ -655,7 +655,10 @@ double grammarScore(const std::vector<std::string>& w) {
 }
 
 // "how are you", "how are you doing", "how do you feel", "how's it going",
-// "how is everything": a question about the system's own state.
+// "how is everything": a question about the system's own state. The match
+// keeps only these state forms, so a question that opens the same way but
+// asks about something else ("how is it made?", "how are they?", "how are
+// you built?") goes through the decoder.
 bool isSelfStateQuestion(const std::vector<std::string>& words) {
     std::vector<std::string> w;
     for (const auto& t : words) {
@@ -670,18 +673,32 @@ bool isSelfStateQuestion(const std::vector<std::string>& words) {
         w[1] = "is";
     }
     if (w.empty() || w[0] != "how") return false;
+    // A state opener accepts only a short list of state words after it. Any
+    // other word makes it a general question.
+    auto tailOk = [&](std::size_t from, std::initializer_list<const char*> ok) {
+        if (w.size() <= from) return true;
+        for (const char* t : ok)
+            if (w[from] == t) return true;
+        return false;
+    };
     if (w.size() >= 2 && (w[1] == "are" || w[1] == "r")) {
         if (w.size() == 2) return true;
-        return w[2] == "you" || w[2] == "u" || w[2] == "things" || w[2] == "it" ||
-               w[2] == "they" || w[2] == "we";
+        if (w[2] == "you" || w[2] == "u")
+            return tailOk(3, {"doing", "going", "feeling", "today", "now", "tonight",
+                              "keeping", "holding"});
+        if (w[2] == "things") return tailOk(3, {"going", "today", "now"});
+        return false;
     }
     if (w.size() >= 4 && (w[1] == "do" || w[1] == "does") &&
-        (w[2] == "you" || w[2] == "u" || w[2] == "it") &&
-        (w[3] == "feel" || w[3] == "do"))
+        (w[2] == "you" || w[2] == "u") && w[3] == "feel" &&
+        tailOk(4, {"today", "now", "tonight"}))
         return true;
     if (w.size() >= 2 && w[1] == "is") {
         if (w.size() == 2) return true;
-        return w[2] == "it" || w[2] == "everything" || w[2] == "life" || w[2] == "all";
+        if (w[2] == "everything" || w[2] == "life")
+            return tailOk(3, {"going", "today", "now"});
+        if (w[2] == "it") return tailOk(3, {"going"});
+        return false;
     }
     return false;
 }
@@ -865,7 +882,10 @@ bool buildClaimAttempt(const std::string& subject, const std::vector<int>& promp
 // A short sentence from the strongest web evidence about the subject: the
 // subject, a linking verb, and one grounded word the web ties to it ("Cat is
 // domestic.", "Sky is blue."). It is a general frame, not a stored answer; the
-// decoder scores it and a drawn attempt can still beat it.
+// decoder scores it and a drawn attempt can still beat it. Only words above
+// the evidence bar fill the frame, and a word that cannot stand in a frame is
+// skipped before the top candidates are picked, so it cannot hide a usable
+// word behind it.
 bool buildEvidenceAttempt(const std::string& subject,
                           const std::unordered_map<std::string, double>& evidence,
                           const std::vector<int>& promptIds,
@@ -891,6 +911,15 @@ bool buildEvidenceAttempt(const std::string& subject,
                 subjectPronouns().count(w) || auxiliaries().count(w) ||
                 determiners().count(w) || relationLabels().count(w))
                 continue;
+            // A noun from the question is not evidence about it:
+            // "Man is money." answers nothing. A quality word from the
+            // question still fits ("Sky is blue.").
+            if (promptSet.count(w) && !looksAdjective(w)) continue;
+            // A plural neighbour cannot stand in the frame ("country is
+            // quadlings"); a singular count noun cannot follow a plural
+            // subject ("ships are a sail").
+            if (looksPlural(w)) continue;
+            if (looksPlural(subject) && !looksAdjective(w) && !noArticle().count(w)) continue;
             auto it = evidence.find(w);
             const double ev = it != evidence.end() ? it->second : 0.0;
             if (ev < 0.15) continue;  // the word must be grounded evidence
@@ -939,11 +968,10 @@ bool buildEvidenceAttempt(const std::string& subject,
     };
     for (const auto& c : cands) {
         // A quality word takes no article ("cat is domestic", "sky is blue");
-        // a count noun takes one ("machine is a computer"). A plural neighbour
-        // cannot stand there ("country is quadlings").
-        if (looksPlural(c.word)) continue;
+        // a mass noun takes none ("country is air"); a count noun takes one
+        // ("machine is a computer").
         Attempt at;
-        if (looksAdjective(c.word))
+        if (looksAdjective(c.word) || noArticle().count(c.word))
             scoreFrame({subject, be, c.word, "."}, at);
         else
             scoreFrame({subject, be, wantsAn(c.word) ? "an" : "a", c.word, "."}, at);
@@ -1783,10 +1811,15 @@ std::string reply(const std::string& input, const CognitiveField& field,
 
         Attempt best, bestRaw;
         bool haveBest = false, haveRaw = false;
+        std::vector<Attempt> validAttempts;
         if (havePlan && !plan.words.empty()) {
             bestRaw = plan;
             haveRaw = true;
-            if (plan.valid && plan.violations == 0) { best = plan; haveBest = true; }
+            if (plan.valid && plan.violations == 0) {
+                best = plan;
+                haveBest = true;
+                validAttempts.push_back(plan);
+            }
         }
         for (int a = 0; a < K; ++a) {
             const double T = clampd(T0 + 0.07 * ((double)a - 0.5 * (double)(K - 1)), 0.40, 1.10);
@@ -1798,6 +1831,7 @@ std::string reply(const std::string& input, const CognitiveField& field,
             if (at.words.empty()) continue;
             if (!haveRaw || at.score > bestRaw.score) { bestRaw = at; haveRaw = true; }
             if (at.valid && at.violations == 0) {
+                validAttempts.push_back(at);
                 if (!haveBest || at.score > best.score) { best = at; haveBest = true; }
             }
         }
@@ -1812,7 +1846,28 @@ std::string reply(const std::string& input, const CognitiveField& field,
                                      needPrompt, needLink, tun.coherencePenalty, T, rng, 10);
             if (at.words.empty()) continue;
             if (!haveRaw || at.score > bestRaw.score) { bestRaw = at; haveRaw = true; }
-            if (at.valid && at.violations == 0) { best = at; haveBest = true; }
+            if (at.valid && at.violations == 0) {
+                validAttempts.push_back(at);
+                if (!haveBest || at.score > best.score) { best = at; haveBest = true; }
+            }
+        }
+        // Grounding tie-break: when a valid attempt has more grounded content
+        // words and its score is within 0.02 of the top score, keep the more
+        // grounded one. The grammar gate is unchanged: a hard break still
+        // fails the gate, and the trace reports the kept attempt's real score
+        // and grammar breaks.
+        bool groundingPick = false;
+        if (haveBest) {
+            const double topScore = best.score;
+            const double topGrounding = best.grounding;
+            for (const auto& va : validAttempts) {
+                if (va.score < topScore - 0.02) continue;
+                if (va.grounding > best.grounding + 1e-9 ||
+                    (std::fabs(va.grounding - best.grounding) <= 1e-9 &&
+                     va.score > best.score + 1e-9))
+                    best = va;
+            }
+            groundingPick = best.grounding > topGrounding + 1e-9;
         }
         if (!haveRaw) return std::string();
         const Attempt& kept = haveBest ? best : bestRaw;
@@ -1943,22 +1998,26 @@ std::string reply(const std::string& input, const CognitiveField& field,
             t = ThoughtStep{};
             t.step = "select";
             {
-                char buf[320];
+                const GrammarBreaks keptBreaks = grammarBreaks(kept.words);
+                const char* pickLabel =
+                    haveBest ? (groundingPick ? "grounded valid" : "best valid") : "best raw";
+                char buf[420];
                 if (selfState)
                     std::snprintf(buf, sizeof(buf),
                         "kept the planned self-state sentence: score %.3f, lp %.3f, "
-                        "coverage %.2f, grounding %.2f, coherence %.2f, grammar %.2f, "
-                        "derived %.2f, contradictions %d",
+                        "coverage %.2f, grounding %.2f, coherence %.2f, grammar %.2f "
+                        "(hard %d, soft %d), derived %.2f, contradictions %d",
                         kept.score, kept.lpNorm, kept.coverage, kept.grounding,
-                        kept.coherence, kept.grammar, kept.derived, kept.violations);
+                        kept.coherence, kept.grammar, keptBreaks.hard, keptBreaks.soft,
+                        kept.derived, kept.violations);
                 else
                     std::snprintf(buf, sizeof(buf),
                         "kept %s attempt of %d: score %.3f, lp %.3f, coverage %.2f, "
-                        "grounding %.2f, coherence %.2f, grammar %.2f, derived %.2f, "
-                        "contradictions %d",
-                        haveBest ? "best valid" : "best raw", K, kept.score, kept.lpNorm,
+                        "grounding %.2f, coherence %.2f, grammar %.2f (hard %d, soft %d), "
+                        "derived %.2f, contradictions %d",
+                        pickLabel, K, kept.score, kept.lpNorm,
                         kept.coverage, kept.grounding, kept.coherence, kept.grammar,
-                        kept.derived, kept.violations);
+                        keptBreaks.hard, keptBreaks.soft, kept.derived, kept.violations);
                 t.note = buf;
             }
             thought.push_back(t);
@@ -1976,7 +2035,6 @@ std::string reply(const std::string& input, const CognitiveField& field,
         }
 
         const double z = clamp01(curiosity * 0.5 + pe * 0.5 - 0.25);
-        const int keptAttempt = haveBest ? 1 : 0;
         {
             std::lock_guard<std::mutex> sl(g_stats_mu);
             g_last.last_attempts = K;
@@ -2000,26 +2058,30 @@ std::string reply(const std::string& input, const CognitiveField& field,
             g_last.scan_web_grounded = scanWebGrounded;
             g_last.scan_headspace_grounded = scanHomes;
             const bool keptPlan = havePlan && kept.words == plan.words;
-            char buf[1280];
+            const GrammarBreaks keptBreaks = grammarBreaks(kept.words);
+            const char* pickLabel =
+                haveBest ? (groundingPick ? "grounded valid" : "best valid") : "best raw";
+            char buf[1400];
             if (selfState)
                 std::snprintf(buf, sizeof(buf),
                               "planned self-state reply from the observed field (score %.3f: "
-                              "lp %.2f cov %.2f ground %.2f coh %.2f grammar %.2f); scan "
-                              "%zu/web %zu/home %zu; t=%.2f",
+                              "lp %.2f cov %.2f ground %.2f coh %.2f grammar %.2f hard %d "
+                              "soft %d); scan %zu/web %zu/home %zu; t=%.2f",
                               kept.score, kept.lpNorm, kept.coverage, kept.grounding,
-                              kept.coherence, kept.grammar, (std::size_t)V, scanWebGrounded,
-                              scanHomes, z);
+                              kept.coherence, kept.grammar, keptBreaks.hard, keptBreaks.soft,
+                              (std::size_t)V, scanWebGrounded, scanHomes, z);
             else
                 std::snprintf(buf, sizeof(buf),
                               "kept the %s attempt of %d (score %.3f: lp %.2f cov %.2f "
-                              "ground %.2f coh %.2f grammar %.2f derived %.2f, %d "
-                              "contradictions); rel %zu tree %zu/%d plan %s%s; scan %zu/web "
+                              "ground %.2f coh %.2f grammar %.2f hard %d soft %d derived %.2f, "
+                              "%d contradictions); rel %zu tree %zu/%d plan %s; scan %zu/web "
                               "%zu/home %zu; t=%.2f",
-                              keptAttempt ? "best valid" : "best raw", K, kept.score,
+                              pickLabel, K, kept.score,
                               kept.lpNorm, kept.coverage, kept.grounding, kept.coherence,
-                              kept.grammar, kept.derived, kept.violations,
+                              kept.grammar, keptBreaks.hard, keptBreaks.soft, kept.derived,
+                              kept.violations,
                               relationTokensUsed.size(), treeLines.size(), treePruned,
-                              havePlan ? "plan" : "none", keptPlan ? " (kept)" : "",
+                              keptPlan ? "kept" : (havePlan ? "not kept" : "none"),
                               (std::size_t)V, scanWebGrounded, scanHomes, z);
             g_last.last_trace = buf;
         }

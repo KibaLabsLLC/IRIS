@@ -3,7 +3,7 @@
 # mean: coverage valid subject_first link_second link_prompts length lp grounding quality coherence
 # prompt: index coverage valid subject_first link_second length lp grounding quality reply0 prompt coherence
 meta	model=model/palm.bin	steps=390173	loss=3.3914	vocab=4096	prompts=24	runs=3
-mean	coverage=0.9491	valid=1.0000	subject_first=1.0000	link_second=1.0000	link_prompts=14	length=5.3750	lp=0.2563	grounding=0.8981	quality=0.8748	coherence=1.0000
+mean	coverage=0.9421	valid=1.0000	subject_first=1.0000	link_second=1.0000	link_prompts=14	length=5.0556	lp=0.2120	grounding=0.9178	quality=0.8784	coherence=1.0000
 prompt	1	1.0000	1.0000	1.0000	1.0000	3.0000	0.0000	1.0000	0.9200	Cat is domestic.	what is a cat?	1
 prompt	2	1.0000	1.0000	1.0000	1.0000	4.0000	0.0000	1.0000	0.9333	Dog is a mammal.	what is a dog?	1
 prompt	3	1.0000	1.0000	1.0000	1.0000	4.0000	0.0000	1.0000	0.9280	Computer is an invention.	what is a computer?	1
@@ -21,10 +21,10 @@ prompt	14	1.0000	1.0000	1.0000	1.0000	4.0000	0.0000	1.0000	0.9333	Music is a for
 prompt	15	1.0000	1.0000	1.0000	1.0000	4.0000	0.1469	1.0000	0.9388	Love is a mix.	what is love?	1
 prompt	16	1.0000	1.0000	1.0000	1.0000	9.6667	0.7732	0.2500	0.7064	Time was the hollywood of a champion and the elapsed.	what is time?	1
 prompt	17	1.0000	1.0000	1.0000	0.0000	8.0000	0.6637	0.6111	0.8020	Ships are not a sail to the whale.	how do ships sail?	1
-prompt	18	1.0000	1.0000	1.0000	1.0000	9.0000	0.7804	0.6111	0.8307	Country is a service of the air.	what is a country?	1
+prompt	18	1.0000	1.0000	1.0000	1.0000	3.0000	0.0000	1.0000	0.9200	Country is air.	what is a country?	1
 prompt	19	1.0000	1.0000	1.0000	0.0000	4.0000	0.0108	1.0000	0.9006	City is a place.	tell me about a city	1
 prompt	20	1.0000	1.0000	1.0000	0.0000	9.6667	0.7881	1.0000	0.8423	People who are not the books of this read.	why do people read books?	1
-prompt	21	0.8333	1.0000	1.0000	0.0000	6.6667	0.5097	0.9167	0.8387	Man and money is the matter with a friend.	why does a man want money?	1
+prompt	21	0.6667	1.0000	1.0000	0.0000	5.0000	0.2277	1.0000	0.8363	Man is a philanthropist.	why does a man want money?	1
 prompt	22	0.8889	1.0000	1.0000	0.0000	9.0000	0.5851	0.9167	0.8258	Father love for a man to be the money.	why does a father love money?	1
 prompt	23	0.5556	1.0000	1.0000	0.0000	5.3333	0.3207	0.9167	0.8153	Love is a mix.	how does love relate to a film?	1
 prompt	24	1.0000	1.0000	1.0000	0.0000	9.6667	0.5966	1.0000	0.8351	Compare father and his man is a whale.	compare a father and a whale	1

@@ -467,7 +467,9 @@ All in `src/palm_bridge.cpp`:
   (neighbour weight ≥ 0.30, evidence ≥ 0.15) and uses the same frames
   (`Sky is blue.`, `Whale is a fish.`). A typed claim is preferred unless the
   evidence plan scores 0.05 higher. The plan is a general frame, not a stored
-  answer; a drawn attempt can still beat it. `trace` says `plan (kept)`.
+  answer; a drawn attempt can still beat it. `trace` says `plan kept` when
+  the planned frame is the reply, `plan not kept` when a drawn reply wins,
+  and `plan none` when no plan was built.
 
 ### 8.3 Measured result
 
@@ -719,15 +721,21 @@ The commit note said every token was "grounded at headspace homes"; it now
 separates tokens with a home from tokens the web or the field grounds. For
 questions about its own state ("how are you", "how do you feel", "how's it
 going") the bridge answers from the observed field: mood from
-valence/arousal/phi, and high/moderate/low from trust. The trace marks this as
+valence/arousal/phi, and high/moderate/low from trust. The matcher takes only
+these state forms and a few state words after them. Other questions that open
+the same way, like "how is it made?" and "how are they?", do not match and go
+through the decoder. The trace marks this as
 a planned self-state sentence and scores it like any attempt.
 `Observer::afterReply` reads the decoder's grammar score, so a reply that fails
 its gate lowers trust. A boot check on the saved state returned `You ask how I
 feel. I feel clear, and my trust is high.` with grammar 1.00, coherence 0.83
-and grounding 0.83. The model weights and semantic web are unchanged;
-`reply_bench` against the baseline gives coverage 0.991, valid 1.000, coherence
-1.000, quality 0.840 (was 0.866; the lower score is the honest cost of
-counting broken grammar).
+and grounding 0.83. The model weights and semantic web are unchanged. With the
+harder gate the old loop scored coverage 0.991, valid 1.000, coherence 1.000,
+grounding 0.584 (was 0.637) and quality 0.840 (was 0.866). The drop came from
+selection: attempts that had passed the old gate became invalid, so other
+attempts were kept. Section 12 rebuilds the score and the plans; with the same
+harder gate and the grounding tie-break the loop now scores grounding 0.918
+and quality 0.878.
 
 ---
 
@@ -765,25 +773,35 @@ words with no chains; the evidence threshold is 0.15 and links below 0.25 are
 ignored; the claim plan skips missing-vocab tokens and incoming triples; drawn
 tails are trimmed before the gate; the grammar gate and draw guard enforce the
 rules above; and a general evidence plan (`S is <quality>.` / `S is a/an <noun>.`)
-sits beside the claim plan. The score now gives most weight to grammar (0.23)
+sits beside the claim plan. Only words at or above the 0.15 evidence bar
+with a web link of at least 0.30 fill the evidence frame; an unusable
+candidate is skipped before the top two are picked, so it cannot hide a
+usable word behind it. A noun from the question, a plural candidate and a
+singular count noun after a plural subject are skipped, and a mass noun takes
+no article (`Country is air.`). The score gives most weight to grammar (0.23)
 and coherence (0.24), then grounding (0.17) and coverage (0.16), with decoder
-`lp` at 0.06 and a 0.05 planned bonus. No reply is stored per prompt; every
-plan is a frame filled from a learned web claim or grounded evidence.
+`lp` at 0.06 and a 0.05 planned bonus. Selection keeps the best valid attempt,
+with a grounding tie-break: a valid attempt with more grounded content words
+wins when its score is within 0.02 of the top score. A hard grammar break
+still fails the gate, and the trace reports the kept grammar score with its
+hard and soft break counts, so the tie-break never hides a grammar problem.
+No reply is stored per prompt; every plan is a frame filled from a learned web
+claim or grounded evidence.
 
 Measured on `model/palm.bin` (390,173 steps, loss 3.391), 24 prompts, 3 runs
 each, old baseline vs this loop:
 
 | metric | old baseline | now | delta |
 |---|---:|---:|---:|
-| coverage | 0.991 | 0.949 | −0.042 |
+| coverage | 0.991 | 0.942 | −0.049 |
 | valid | 1.000 | 1.000 | +0.000 |
 | subject_first | 1.000 | 1.000 | +0.000 |
 | link_second | 1.000 | 1.000 | +0.000 |
-| length | 11.93 | 5.38 | −6.55 |
-| lp | 0.746 | 0.256 | −0.490 |
-| grounding | 0.637 | 0.898 | +0.261 |
+| length | 11.93 | 5.06 | −6.87 |
+| lp | 0.746 | 0.212 | −0.534 |
+| grounding | 0.637 | 0.918 | +0.281 |
 | coherence | 1.000 | 1.000 | +0.000 |
-| quality | 0.866 | 0.875 | +0.009 |
+| quality | 0.866 | 0.878 | +0.012 |
 
 The coherence value is 1.000 under both metrics, but the new metric is
 stricter (labels count and chains are gone), so the old 1.000 was partly an
@@ -802,6 +820,17 @@ work?"). Examples from the fixed bench:
 | tell me about a city | City is a part of the place of a group of species. | City is a place. |
 | why is the sky blue? | Sky blue was the part of the where it was to be. | Sky is blue. |
 | how does the internet work? | Internet was a work in the we were at the which he was. | Internet is a network. |
+
+The evidence-frame filter changed one bench prompt: `what is a country?`
+gives "Country is air." instead of "Country is a service of the air."
+(grounding 0.67 → 1.00, quality 0.830 → 0.920). "Air" is grounded evidence
+(0.178) and a web neighbour of "country" (0.48); it was always over the bar,
+but the top-two cut used to keep a plural word that no frame can use. The
+other low-grounding prompts did not change: `work` has only `pdf` above the
+evidence bar and `pdf` is rejected (no vowel); `time` has no word above the
+bar but the prompt word; `ships` has only the prompt words `ships` and `sail`,
+and a noun from the question is not used as a predicate. So those replies
+stay as they are, and the evidence bar was not lowered.
 
 The remaining weak spots come from the learned web, not from canned text:
 "House is an eyesore.", "Ocean is atlantic.", "Man is a philanthropist." and
